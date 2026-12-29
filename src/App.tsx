@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardEdit, History, Image as ImageIcon, PlusCircle } from 'lucide-react';
-import { ReportDraft, formatThaiDateCompact, getTodayIso } from './types/report';
+import {
+  ReportDraft,
+  UnitFolderItem,
+  createItemId,
+  formatThaiDateCompact,
+  getSectionTotal,
+  getTodayIso,
+} from './types/report';
 import {
   cloneReportForNewDate,
   createBlankReportForDate,
@@ -36,6 +43,11 @@ export default function App() {
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('edit');
   const [toast, setToast] = useState<string | null>(null);
+  const [transferUndo, setTransferUndo] = useState<{
+    commanderItems: UnitFolderItem[];
+    deputyItems: UnitFolderItem[];
+    transferredCount: number;
+  } | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -108,12 +120,14 @@ export default function App() {
   const handleNewTodayReport = () => {
     const today = getTodayIso();
     const lastReporter = historyData.recentReporters[0] ?? '';
+    setTransferUndo(null);
     setDraft(createBlankReportForDate(today, lastReporter));
     setActiveTab('edit');
     notify(`เริ่มกรอกรายงานใหม่ประจำวันที่ ${formatThaiDateCompact(today)}`);
   };
 
   const handleClearCounts = () => {
+    setTransferUndo(null);
     setDraft((prev) => ({
       ...prev,
       commanderItems: prev.commanderItems.map((i) => ({ ...i, count: 0 })),
@@ -124,13 +138,72 @@ export default function App() {
     notify('ล้างตัวเลขทุกฝ่ายเป็น 0 แล้ว');
   };
 
+  const handleForwardDeputyToCommander = () => {
+    const depTotal = getSectionTotal(draft.deputyItems);
+    if (depTotal <= 0) return;
+
+    const prevCmd = draft.commanderItems.map((i) => ({ ...i }));
+    const prevDep = draft.deputyItems.map((i) => ({ ...i }));
+    const nextCmd = draft.commanderItems.map((i) => ({ ...i }));
+
+    for (const depItem of draft.deputyItems) {
+      const qty = Math.max(0, Math.floor(Number(depItem.count) || 0));
+      if (qty <= 0) continue;
+      const targetName = depItem.name.trim().toLowerCase();
+      const matchIdx = nextCmd.findIndex((c) => c.name.trim().toLowerCase() === targetName);
+      if (matchIdx >= 0) {
+        nextCmd[matchIdx] = {
+          ...nextCmd[matchIdx],
+          count: Math.min(999, nextCmd[matchIdx].count + qty),
+        };
+      } else {
+        nextCmd.push({
+          id: createItemId(),
+          name: depItem.name,
+          count: Math.min(999, qty),
+        });
+      }
+    }
+
+    const nextDep = draft.deputyItems.map((i) => ({ ...i, count: 0 }));
+
+    setTransferUndo({
+      commanderItems: prevCmd,
+      deputyItems: prevDep,
+      transferredCount: depTotal,
+    });
+    setDraft((prev) => ({
+      ...prev,
+      commanderItems: nextCmd,
+      deputyItems: nextDep,
+      updatedAt: new Date().toISOString(),
+      isReferenceSample: false,
+    }));
+    notify(`โอนยอด ${depTotal} แฟ้มไปรวมกับ บ้าน ผบ.ร.151 แล้ว (ยอด รองฯ = 0)`);
+  };
+
+  const handleUndoForward = () => {
+    if (!transferUndo) return;
+    setDraft((prev) => ({
+      ...prev,
+      commanderItems: transferUndo.commanderItems.map((i) => ({ ...i })),
+      deputyItems: transferUndo.deputyItems.map((i) => ({ ...i })),
+      updatedAt: new Date().toISOString(),
+      isReferenceSample: false,
+    }));
+    setTransferUndo(null);
+    notify('ย้อนกลับยอดก่อนโอนแฟ้มเรียบร้อยแล้ว');
+  };
+
   const handleLoadLatestTemplate = () => {
     if (!latestSavedReport) return;
+    setTransferUndo(null);
     setDraft(cloneReportForNewDate(latestSavedReport, draft.dateIso, draft.reporterName));
     notify(`ดึงรายการและยอดจากวันที่ ${formatThaiDateCompact(latestSavedReport.dateIso)} มาใช้แล้ว`);
   };
 
   const handleLoadReport = (report: ReportDraft, goToPreview = false) => {
+    setTransferUndo(null);
     setDraft({
       ...report,
       commanderItems: report.commanderItems.map((i) => ({ ...i })),
@@ -143,6 +216,7 @@ export default function App() {
   const handleUseAsTemplateForToday = (report: ReportDraft) => {
     const today = getTodayIso();
     const lastReporter = historyData.recentReporters[0] ?? '';
+    setTransferUndo(null);
     setDraft(cloneReportForNewDate(report, today, lastReporter));
     setActiveTab('edit');
     notify(`คัดลอกโครงสร้างมาเริ่มรายงานวันที่ ${formatThaiDateCompact(today)}`);
@@ -240,9 +314,12 @@ export default function App() {
                 recentReporters={historyData.recentReporters}
                 hasExistingForDate={hasExistingForDate}
                 latestSavedReport={latestSavedReport}
+                lastTransferCount={transferUndo?.transferredCount ?? null}
                 onChangeDraft={setDraft}
                 onSaveReport={handleSaveReport}
                 onClearCounts={handleClearCounts}
+                onForwardDeputyToCommander={handleForwardDeputyToCommander}
+                onUndoForward={handleUndoForward}
                 onLoadLatestTemplate={handleLoadLatestTemplate}
                 onOpenPreviewMobile={() => setActiveTab('preview')}
               />

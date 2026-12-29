@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowUp,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -9,6 +10,7 @@ import {
   RotateCcw,
   Save,
   Settings2,
+  Undo2,
   User,
 } from 'lucide-react';
 import {
@@ -37,9 +39,12 @@ interface ReportEditorProps {
   recentReporters: string[];
   hasExistingForDate: boolean;
   latestSavedReport: ReportDraft | null;
+  lastTransferCount: number | null;
   onChangeDraft: (next: ReportDraft) => void;
   onSaveReport: () => void;
   onClearCounts: () => void;
+  onForwardDeputyToCommander: () => void;
+  onUndoForward: () => void;
   onLoadLatestTemplate: () => void;
   onOpenPreviewMobile: () => void;
 }
@@ -49,9 +54,12 @@ export function ReportEditor({
   recentReporters,
   hasExistingForDate,
   latestSavedReport,
+  lastTransferCount,
   onChangeDraft,
   onSaveReport,
   onClearCounts,
+  onForwardDeputyToCommander,
+  onUndoForward,
   onLoadLatestTemplate,
   onOpenPreviewMobile,
 }: ReportEditorProps) {
@@ -485,6 +493,43 @@ export function ReportEditor({
             </div>
           )}
         </div>
+
+        {/* Forward signed deputy folders up to Commander section */}
+        {(depTotal > 0 || lastTransferCount !== null) && (
+          <div className="px-4 sm:px-5 py-3 bg-[#F5FAFF] border-t border-[#CBE2FA] space-y-2">
+            {depTotal > 0 ? (
+              <>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  รอง ผบ.ร.151 เซ็นเรียบร้อยแล้ว? กดเพื่อนำยอด{' '}
+                  <strong className="text-[#084D9C] tabular-nums">{depTotal} แฟ้ม</strong>{' '}
+                  ไปรวมกับส่วน บ้าน ผบ.ร.151 และตั้งยอดส่วนนี้เป็น 0 อัตโนมัติ
+                </p>
+                <button
+                  type="button"
+                  onClick={onForwardDeputyToCommander}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+                >
+                  <ArrowUp className="w-4 h-4 shrink-0" />
+                  <span>รองฯ เซ็นแล้ว · โอนยอดไปรวม ผบ.ร.151</span>
+                </button>
+              </>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-[#084D9C] font-medium">
+                  โอนยอด {lastTransferCount} แฟ้มไปรวมที่ บ้าน ผบ.ร.151 แล้ว
+                </p>
+                <button
+                  type="button"
+                  onClick={onUndoForward}
+                  className="min-h-[36px] px-3 rounded-lg border border-[#99C7F8] bg-white hover:bg-[#E8F3FF] text-[#084D9C] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  ย้อนกลับ
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Handover Memo (Not shown in JPG) */}
