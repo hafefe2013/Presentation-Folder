@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Download,
@@ -10,6 +12,7 @@ import {
   Link2,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -61,6 +64,7 @@ export function HistoryView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importTokenText, setImportTokenText] = useState('');
   const [showTokenBox, setShowTokenBox] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -182,145 +186,168 @@ export function HistoryView({
         </div>
       </div>
 
-      {/* Google Sheet & Drive Sync Card */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-display font-semibold text-slate-900 flex items-center gap-2">
-              <Cloud className="w-4 h-4 text-[#0B62C4] shrink-0" />
-              เชื่อม Google Sheet & Google Drive
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              {syncConfig.scriptUrl
-                ? 'เชื่อมต่อผ่าน Apps Script แล้ว สามารถดึงประวัติล่าสุดจากเวรอื่นหรือส่งออกขึ้น Drive ได้ทันที'
-                : 'เชื่อมต่อด้วย Apps Script Web App บนบัญชีเจ้าของไฟล์ เพื่อให้เวรทุกคนดึงประวัติและเก็บ JPG ร่วมกันได้'}
-            </p>
-          </div>
-          {syncConfig.spreadsheetUrl && (
-            <a
-              href={syncConfig.spreadsheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-[#0B62C4] hover:bg-[#E8F3FF] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              เปิด Sheet
-            </a>
-          )}
-        </div>
+      {/* Collapsible Sync & Handover Tools (hidden by default for cleaner list view) */}
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => setShowTools((prev) => !prev)}
+          aria-expanded={showTools}
+          className="w-full min-h-[46px] px-4 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-center justify-between gap-2 text-sm font-medium text-slate-700 transition-colors"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Settings2 className="w-4 h-4 text-slate-500 shrink-0" />
+            <span className="truncate">ซิงก์ Google Sheet / สำรองและส่งต่อประวัติ</span>
+          </span>
+          <span className="flex items-center gap-1 text-xs font-medium text-[#0B62C4] whitespace-nowrap shrink-0">
+            {showTools ? 'ซ่อน' : 'แสดง'}
+            {showTools ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
+        </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {syncConfig.scriptUrl && (
-            <button
-              type="button"
-              disabled={isPullingCloud}
-              onClick={onPullFromGoogle}
-              className="min-h-[42px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] disabled:opacity-60 text-white text-sm font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
-              {isPullingCloud ? 'กำลังดึงประวัติ...' : 'ดึงประวัติจาก Google Sheet'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenSyncModal}
-            className="min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap transition-colors"
-          >
-            {syncConfig.scriptUrl ? 'ตั้งค่า / ดูโค้ด Apps Script' : 'ตั้งค่าเชื่อมต่อ Sheet & Drive'}
-          </button>
-        </div>
-      </section>
+        {showTools && (
+          <>
+            {/* Google Sheet & Drive Sync Card */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-base font-display font-semibold text-slate-900 flex items-center gap-2">
+                    <Cloud className="w-4 h-4 text-[#0B62C4] shrink-0" />
+                    เชื่อม Google Sheet & Google Drive
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                    {syncConfig.scriptUrl
+                      ? 'เชื่อมต่อผ่าน Apps Script แล้ว สามารถดึงประวัติล่าสุดจากเวรอื่นหรือส่งออกขึ้น Drive ได้ทันที'
+                      : 'เชื่อมต่อด้วย Apps Script Web App บนบัญชีเจ้าของไฟล์ เพื่อให้เวรทุกคนดึงประวัติและเก็บ JPG ร่วมกันได้'}
+                  </p>
+                </div>
+                {syncConfig.spreadsheetUrl && (
+                  <a
+                    href={syncConfig.spreadsheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-[#0B62C4] hover:bg-[#E8F3FF] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    เปิด Sheet
+                  </a>
+                )}
+              </div>
 
-      {/* Shift Handover & Backup Controls */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div>
-          <h2 className="text-base font-display font-semibold text-slate-900">
-            ส่งต่อประวัติให้เวรวันถัดไป
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-            ข้อมูลจะถูกเก็บไว้ในเครื่องนี้ สามารถส่งไฟล์สำรองหรือคัดลอกลิงก์ส่งต่อในกลุ่มไลน์ให้คนเข้าเวรถัดไปเปิดใช้งานต่อได้ทันที
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-          >
-            <Download className="w-4 h-4 text-[#0B62C4]" />
-            สำรองประวัติ (.json)
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-          >
-            <Upload className="w-4 h-4 text-[#2B8A16]" />
-            นำเข้าประวัติ (.json)
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-slate-600" />
-            ส่งออก Excel (.csv)
-          </button>
-        </div>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="application/json,.json"
-          onChange={handleJsonFilePicked}
-          className="hidden"
-        />
-
-        <div className="pt-2 border-t border-slate-100">
-          {showTokenBox ? (
-            <div className="space-y-2">
-              <textarea
-                rows={2}
-                value={importTokenText}
-                onChange={(e) => setImportTokenText(e.target.value)}
-                placeholder="วางลิงก์หรือข้อความส่งต่อเวรที่คัดลอกมาจากกลุ่มไลน์..."
-                className="w-full p-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0B62C4]/30 resize-none"
-              />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {syncConfig.scriptUrl && (
+                  <button
+                    type="button"
+                    disabled={isPullingCloud}
+                    onClick={onPullFromGoogle}
+                    className="min-h-[42px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] disabled:opacity-60 text-white text-sm font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
+                    {isPullingCloud ? 'กำลังดึงประวัติ...' : 'ดึงประวัติจาก Google Sheet'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handlePasteImport}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#0B62C4] text-white text-sm font-medium whitespace-nowrap"
+                  onClick={onOpenSyncModal}
+                  className="min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap transition-colors"
                 >
-                  นำเข้าข้อมูลเวร
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowTokenBox(false);
-                    setImportTokenText('');
-                  }}
-                  className="min-h-[40px] px-3 rounded-xl text-slate-600 hover:bg-slate-100 text-sm font-medium whitespace-nowrap"
-                >
-                  ยกเลิก
+                  {syncConfig.scriptUrl ? 'ตั้งค่า / ดูโค้ด Apps Script' : 'ตั้งค่าเชื่อมต่อ Sheet & Drive'}
                 </button>
               </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowTokenBox(true)}
-              className="text-xs font-medium text-[#0B62C4] hover:underline flex items-center gap-1.5"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              รับลิงก์หรือรหัสส่งต่อเวรจากเพื่อน? กดวางที่นี่
-            </button>
-          )}
-        </div>
-      </section>
+            </section>
+
+            {/* Shift Handover & Backup Controls */}
+            <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900">
+                  ส่งต่อประวัติให้เวรวันถัดไป
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  ข้อมูลจะถูกเก็บไว้ในเครื่องนี้ สามารถส่งไฟล์สำรองหรือคัดลอกลิงก์ส่งต่อในกลุ่มไลน์ให้คนเข้าเวรถัดไปเปิดใช้งานต่อได้ทันที
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Download className="w-4 h-4 text-[#0B62C4]" />
+                  สำรองประวัติ (.json)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Upload className="w-4 h-4 text-[#2B8A16]" />
+                  นำเข้าประวัติ (.json)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-slate-600" />
+                  ส่งออก Excel (.csv)
+                </button>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleJsonFilePicked}
+                className="hidden"
+              />
+
+              <div className="pt-2 border-t border-slate-100">
+                {showTokenBox ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={2}
+                      value={importTokenText}
+                      onChange={(e) => setImportTokenText(e.target.value)}
+                      placeholder="วางลิงก์หรือข้อความส่งต่อเวรที่คัดลอกมาจากกลุ่มไลน์..."
+                      className="w-full p-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0B62C4]/30 resize-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePasteImport}
+                        className="min-h-[40px] px-4 rounded-xl bg-[#0B62C4] text-white text-sm font-medium whitespace-nowrap"
+                      >
+                        นำเข้าข้อมูลเวร
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowTokenBox(false);
+                          setImportTokenText('');
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl text-slate-600 hover:bg-slate-100 text-sm font-medium whitespace-nowrap"
+                      >
+                        ยกเลิก
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowTokenBox(true)}
+                    className="text-xs font-medium text-[#0B62C4] hover:underline flex items-center gap-1.5"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    รับลิงก์หรือรหัสส่งต่อเวรจากเพื่อน? กดวางที่นี่
+                  </button>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
 
       {/* Search & History List */}
       <section className="space-y-3">
