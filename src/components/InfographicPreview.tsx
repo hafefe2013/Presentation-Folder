@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CloudUpload, Copy, Download, ExternalLink, Link2, Save, Share2 } from 'lucide-react';
+import { Check, CloudUpload, Copy, Download, ExternalLink, Link2, Share2 } from 'lucide-react';
 import { ReportDraft, formatFileDateSlug } from '../types/report';
 import {
   CANVAS_HEIGHT,
@@ -8,28 +8,26 @@ import {
   renderReportToCanvas,
 } from '../utils/infographicCanvas';
 import { formatHandoverMessage, formatLineReportMessage } from '../utils/textFormatter';
-import { encodeHandoverToken, triggerFileDownload } from '../utils/storage';
+import { buildHandoverUrl, triggerFileDownload } from '../utils/storage';
 import { CloudSyncConfig, pushReportToGoogle } from '../utils/cloudSync';
 
 interface InfographicPreviewProps {
   draft: ReportDraft;
-  hasExistingForDate: boolean;
   syncConfig: CloudSyncConfig;
   onOpenSyncModal: () => void;
   onUpdateSpreadsheetUrl: (url: string) => void;
   onChangeDraft: (next: ReportDraft) => void;
-  onSaveReport: () => void;
+  onSyncReportSilent: (report: ReportDraft) => void;
   onNotify: (message: string) => void;
 }
 
 export function InfographicPreview({
   draft,
-  hasExistingForDate,
   syncConfig,
   onOpenSyncModal,
   onUpdateSpreadsheetUrl,
   onChangeDraft,
-  onSaveReport,
+  onSyncReportSilent,
   onNotify,
 }: InfographicPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -147,13 +145,20 @@ export function InfographicPreview({
   };
 
   const handleCopyHandoverLink = async () => {
-    const token = encodeHandoverToken(draft);
-    const url = `${window.location.origin}${window.location.pathname}#report=${token}`;
-    const msg = formatHandoverMessage(draft, url);
+    const isLiveSync = Boolean(syncConfig.scriptUrl);
+    if (isLiveSync) {
+      onSyncReportSilent({ ...draft, updatedAt: draft.updatedAt || new Date().toISOString() });
+    }
+    const url = buildHandoverUrl(draft, syncConfig.scriptUrl);
+    const msg = formatHandoverMessage(draft, url, { isLiveSync });
     try {
       await navigator.clipboard.writeText(msg);
       setCopiedLink(true);
-      onNotify('คัดลอกข้อความพร้อมลิงก์ส่งต่อเวรแล้ว นำไปวางในไลน์ได้เลย');
+      onNotify(
+        isLiveSync
+          ? 'คัดลอกลิงก์อัปเดตสดแล้ว (เชื่อม Google Sheet ให้อีกเครื่องเห็นเวอร์ชันล่าสุด)'
+          : 'คัดลอกข้อความพร้อมลิงก์ส่งต่อเวรแล้ว นำไปวางในไลน์ได้เลย',
+      );
       window.setTimeout(() => setCopiedLink(false), 2500);
     } catch {
       onNotify('ไม่สามารถคัดลอกลิงก์ได้');
@@ -262,8 +267,8 @@ export function InfographicPreview({
             {isExporting ? 'กำลังเตรียมไฟล์ JPG...' : 'ดาวน์โหลดไฟล์ JPG'}
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
-            {supportsFileShare ? (
+          <div className={supportsFileShare ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+            {supportsFileShare && (
               <button
                 type="button"
                 disabled={isExporting}
@@ -272,15 +277,6 @@ export function InfographicPreview({
               >
                 <Share2 className="w-4 h-4" />
                 แชร์เข้ากลุ่มไลน์
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onSaveReport}
-                className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-all"
-              >
-                <Save className="w-4 h-4" />
-                {hasExistingForDate ? 'อัปเดตประวัติ' : 'บันทึกประวัติ'}
               </button>
             )}
 
@@ -334,7 +330,11 @@ export function InfographicPreview({
             ) : (
               <Link2 className="w-4 h-4 text-slate-500" />
             )}
-            {copiedLink ? 'คัดลอกลิงก์ส่งต่อเวรแล้ว' : 'คัดลอกลิงก์ส่งต่อเวรให้เครื่องอื่น'}
+            {copiedLink
+              ? 'คัดลอกลิงก์ส่งต่อเวรแล้ว'
+              : syncConfig.scriptUrl
+                ? 'คัดลอกลิงก์ส่งต่อเวร (อัปเดตสดผ่าน Sheet)'
+                : 'คัดลอกลิงก์ส่งต่อเวรให้เครื่องอื่น'}
           </button>
         </div>
       </div>

@@ -110,6 +110,12 @@ export function upsertReporterName(existing: string[], name: string): string[] {
   return [cleaned, ...existing.filter((item) => item !== cleaned)].slice(0, MAX_REPORTERS);
 }
 
+function parseTimestampMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function mergeReports(existing: ReportDraft[], incoming: ReportDraft[]): { merged: ReportDraft[]; addedCount: number; updatedCount: number } {
   const map = new Map<string, ReportDraft>();
   for (const r of existing) {
@@ -122,21 +128,38 @@ export function mergeReports(existing: ReportDraft[], incoming: ReportDraft[]): 
     if (!curr) {
       map.set(inc.dateIso, inc);
       addedCount += 1;
-    } else if (inc.updatedAt >= curr.updatedAt || (curr.isReferenceSample && !inc.isReferenceSample)) {
+    } else if (
+      (curr.isReferenceSample && !inc.isReferenceSample) ||
+      parseTimestampMs(inc.updatedAt) >= parseTimestampMs(curr.updatedAt)
+    ) {
       map.set(inc.dateIso, inc);
       updatedCount += 1;
     }
   }
   const merged = Array.from(map.values()).sort(
-    (a, b) => b.dateIso.localeCompare(a.dateIso) || b.updatedAt.localeCompare(a.updatedAt),
+    (a, b) => b.dateIso.localeCompare(a.dateIso) || parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt),
   );
   return { merged, addedCount, updatedCount };
+}
+
+function isSafeAppsScriptUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'script.google.com' || parsed.hostname === 'script.googleusercontent.com') &&
+      parsed.pathname.includes('/macros/s/')
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function encodeHandoverToken(report: ReportDraft): string {
   const compact = {
     v: 1,
     d: report.dateIso,
+    u: report.updatedAt,
     t: report.titleText,
     ct: report.commanderSectionTitle,
     dt: report.deputySectionTitle,
@@ -160,7 +183,13 @@ export function encodeHandoverToken(report: ReportDraft): string {
 
 export function decodeHandoverToken(token: string): ReportDraft | null {
   try {
-    const cleaned = token.trim().replace(/^#?report=/, '').replace(/^R151:/i, '');
+    let cleaned = token.trim().replace(/^#/, '').replace(/^R151:/i, '');
+    const reportMatch = cleaned.match(/(?:^|&)report=([A-Za-z0-9\-_]+)/);
+    if (reportMatch) {
+      cleaned = reportMatch[1];
+    } else {
+      cleaned = cleaned.replace(/^report=/, '').split('&')[0];
+    }
     const padded = cleaned.replace(/-/g, '+').replace(/_/g, '/');
     const padLen = (4 - (padded.length % 4)) % 4;
     const binary = atob(padded + '='.repeat(padLen));
@@ -180,6 +209,11 @@ export function decodeHandoverToken(token: string): ReportDraft | null {
                 count: Math.max(0, Math.min(999, Math.floor(Number(count) || 0))),
               }))
           : [];
+      // Default to epoch when an older link lacks `u` so newer Google Sheet records always take precedence
+      const safeUpdatedAt =
+        typeof parsed.u === 'string' && !Number.isNaN(Date.parse(parsed.u))
+          ? parsed.u
+          : '1970-01-01T00:00:00.000Z';
       return normalizeReport({
         id: `handover-${parsed.d}-${Date.now()}`,
         dateIso: parsed.d,
@@ -194,7 +228,7 @@ export function decodeHandoverToken(token: string): ReportDraft | null {
         hideZeroItems: parsed.h === 1,
         showReporterOnImage: parsed.sr === 1,
         isCommanderApproved: parsed.a === 1,
-        updatedAt: new Date().toISOString(),
+        updatedAt: safeUpdatedAt,
         isReferenceSample: false,
       });
     }
@@ -202,6 +236,43 @@ export function decodeHandoverToken(token: string): ReportDraft | null {
   } catch {
     return null;
   }
+}
+
+export interface ParsedHandoverHash {
+  report: ReportDraft | null;
+  dateIso: string | null;
+  syncUrl: string | null;
+}
+
+export function buildHandoverUrl(report: ReportDraft, syncScriptUrl?: string): string {
+  const token = encodeHandoverToken(report);
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const trimmedSync = (syncScriptUrl || '').trim();
+  if (trimmedSync && isSafeAppsScriptUrl(trimmedSync)) {
+    return `${base}#report=${token}&date=${encodeURIComponent(report.dateIso)}&s=${encodeURIComponent(trimmedSync)}`;
+  }
+  return `${base}#report=${token}`;
+}
+
+export function parseHandoverHash(rawInput: string): ParsedHandoverHash {
+  const raw = rawInput.trim();
+  const hashIdx = raw.indexOf('#');
+  const fragment = hashIdx >= 0 ? raw.slice(hashIdx + 1) : raw;
+  const params = new URLSearchParams(fragment);
+
+  const rawReport = params.get('report');
+  const report = rawReport ? decodeHandoverToken(rawReport) : decodeHandoverToken(raw);
+
+  const rawDate = params.get('date');
+  const dateIso =
+    rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+      ? rawDate
+      : report?.dateIso ?? null;
+
+  const rawSync = params.get('s');
+  const syncUrl = rawSync && isSafeAppsScriptUrl(rawSync) ? rawSync.trim() : null;
+
+  return { report, dateIso, syncUrl };
 }
 
 export function buildCsvContent(reports: ReportDraft[]): string {

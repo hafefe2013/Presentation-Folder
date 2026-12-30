@@ -9,7 +9,6 @@ import {
   Eye,
   Plus,
   RotateCcw,
-  Save,
   Settings2,
   Undo2,
   User,
@@ -39,11 +38,10 @@ import { StepperRow } from './StepperRow';
 interface ReportEditorProps {
   draft: ReportDraft;
   recentReporters: string[];
-  hasExistingForDate: boolean;
   latestSavedReport: ReportDraft | null;
   lastTransferCount: number | null;
   onChangeDraft: (next: ReportDraft) => void;
-  onSaveReport: () => void;
+  onCommitDraft: (next: ReportDraft, message: string) => void;
   onClearCounts: () => void;
   onForwardDeputyToCommander: () => void;
   onUndoForward: () => void;
@@ -54,11 +52,10 @@ interface ReportEditorProps {
 export function ReportEditor({
   draft,
   recentReporters,
-  hasExistingForDate,
   latestSavedReport,
   lastTransferCount,
   onChangeDraft,
-  onSaveReport,
+  onCommitDraft,
   onClearCounts,
   onForwardDeputyToCommander,
   onUndoForward,
@@ -392,13 +389,16 @@ export function ReportEditor({
               <button
                 type="button"
                 onClick={() =>
-                  onChangeDraft({
-                    ...draft,
-                    isCommanderApproved: false,
-                    footerNote: DEFAULT_FOOTER_NOTE,
-                    updatedAt: new Date().toISOString(),
-                    isReferenceSample: false,
-                  })
+                  onCommitDraft(
+                    {
+                      ...draft,
+                      isCommanderApproved: false,
+                      footerNote: DEFAULT_FOOTER_NOTE,
+                      updatedAt: new Date().toISOString(),
+                      isReferenceSample: false,
+                    },
+                    'คืนข้อความเดิมแล้ว',
+                  )
                 }
                 className="min-h-[36px] px-3 rounded-lg border border-[#B6E299] bg-white hover:bg-[#EDF9E5] text-[#1D7305] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
               >
@@ -410,13 +410,16 @@ export function ReportEditor({
             <button
               type="button"
               onClick={() =>
-                onChangeDraft({
-                  ...draft,
-                  isCommanderApproved: true,
-                  footerNote: APPROVED_FOOTER_NOTE,
-                  updatedAt: new Date().toISOString(),
-                  isReferenceSample: false,
-                })
+                onCommitDraft(
+                  {
+                    ...draft,
+                    isCommanderApproved: true,
+                    footerNote: APPROVED_FOOTER_NOTE,
+                    updatedAt: new Date().toISOString(),
+                    isReferenceSample: false,
+                  },
+                  'บันทึกสถานะ ผบ.ฯ อนุมัติแล้ว',
+                )
               }
               className="w-full min-h-[44px] px-4 rounded-xl bg-[#2B8A16] hover:bg-[#237012] active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
             >
@@ -718,21 +721,12 @@ export function ReportEditor({
         )}
       </section>
 
-      {/* Primary Action Buttons */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-        <button
-          type="button"
-          onClick={onSaveReport}
-          className="min-h-[48px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
-        >
-          <Save className="w-4 h-4" />
-          {hasExistingForDate ? 'อัปเดตประวัติวันนี้' : 'บันทึกประวัติวันนี้'}
-        </button>
-
+      {/* Mobile Preview Shortcut (changes save & sync automatically) */}
+      <div className="lg:hidden pt-1">
         <button
           type="button"
           onClick={onOpenPreviewMobile}
-          className="lg:hidden min-h-[48px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+          className="w-full min-h-[48px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
         >
           <Eye className="w-4 h-4" />
           ดูภาพ JPG และส่งออก

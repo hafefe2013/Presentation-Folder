@@ -38,12 +38,17 @@ export function formatLineReportMessage(report: ReportDraft): string {
   return lines.join('\n');
 }
 
-export function formatHandoverMessage(report: ReportDraft, handoverUrl?: string): string {
+export function formatHandoverMessage(
+  report: ReportDraft,
+  handoverUrl?: string,
+  options?: { isLiveSync?: boolean },
+): string {
+  const grandLabel = report.isCommanderApproved ? 'อนุมัติ รวมทั้งหมด' : 'รวมทั้งหมด';
   const lines: string[] = [
     `ส่งต่อเวรเสนอแฟ้ม ร.151 (${formatThaiDateLong(report.dateIso)})`,
     `• บ้าน ผบ.ร.151: ${getSectionTotal(report.commanderItems)} แฟ้ม`,
     `• รอง ผบ.ร.151 บก.ควบคุม: ${getSectionTotal(report.deputyItems)} แฟ้ม`,
-    `• รวมทั้งหมด: ${getGrandTotal(report)} แฟ้ม`,
+    `• ${grandLabel}: ${getGrandTotal(report)} แฟ้ม`,
   ];
 
   if (report.reporterName.trim()) {
@@ -55,7 +60,13 @@ export function formatHandoverMessage(report: ReportDraft, handoverUrl?: string)
   }
 
   if (handoverUrl) {
-    lines.push('', 'กดลิงก์นี้เพื่อดึงข้อมูลไปกรอกต่อในมือถือ:', handoverUrl);
+    lines.push(
+      '',
+      options?.isLiveSync
+        ? 'กดลิงก์นี้เพื่อเปิดและรับอัปเดตล่าสุดอัตโนมัติ (เชื่อม Google Sheet):'
+        : 'กดลิงก์นี้เพื่อดึงข้อมูลไปกรอกต่อในมือถือ:',
+      handoverUrl,
+    );
   }
 
   return lines.join('\n');

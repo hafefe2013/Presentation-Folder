@@ -23,8 +23,8 @@ import {
 } from '../types/report';
 import {
   buildCsvContent,
-  decodeHandoverToken,
-  encodeHandoverToken,
+  buildHandoverUrl,
+  parseHandoverHash,
   triggerFileDownload,
 } from '../utils/storage';
 import { formatHandoverMessage } from '../utils/textFormatter';
@@ -87,9 +87,9 @@ export function HistoryView({
   const avgFolders = totalDays > 0 ? Math.round((totalFoldersSum / totalDays) * 10) / 10 : 0;
 
   const handleCopyHandover = async (report: ReportDraft) => {
-    const token = encodeHandoverToken(report);
-    const url = `${window.location.origin}${window.location.pathname}#report=${token}`;
-    const msg = formatHandoverMessage(report, url);
+    const isLiveSync = Boolean(syncConfig.scriptUrl);
+    const url = buildHandoverUrl(report, syncConfig.scriptUrl);
+    const msg = formatHandoverMessage(report, url, { isLiveSync });
     try {
       await navigator.clipboard.writeText(msg);
       setCopiedId(report.id);
@@ -143,8 +143,9 @@ export function HistoryView({
   const handlePasteImport = () => {
     const raw = importTokenText.trim();
     if (!raw) return;
-    const match = raw.match(/#report=([A-Za-z0-9\-_]+)/);
-    const decoded = decodeHandoverToken(match ? match[1] : raw);
+    const hashMatch = raw.match(/#([^\s]+)/);
+    const parsed = parseHandoverHash(hashMatch ? `#${hashMatch[1]}` : raw);
+    const decoded = parsed.report;
     if (!decoded) {
       onNotify('รหัสหรือลิงก์ส่งต่อเวรไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
       return;
@@ -337,7 +338,7 @@ export function HistoryView({
         {filteredReports.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 py-12 px-4 text-center text-sm text-slate-500">
             {reports.length === 0
-              ? 'ยังไม่มีประวัติที่บันทึกไว้ กด "บันทึกประวัติวันนี้" ในหน้ากรอกรายงานเพื่อเริ่มเก็บประวัติครับ'
+              ? 'ยังไม่มีประวัติที่บันทึกไว้ เริ่มกรอกรายงานในหน้าแรกแล้วระบบจะบันทึกให้อัตโนมัติครับ'
               : 'ไม่พบประวัติที่ตรงกับคำค้นหา'}
           </div>
         ) : (

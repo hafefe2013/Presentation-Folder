@@ -243,7 +243,7 @@ export function GoogleSyncModal({
 
               <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
                 <span className="text-sm text-slate-700">
-                  ส่งข้อมูลขึ้น Google Sheet อัตโนมัติเมื่อกด &ldquo;บันทึกประวัติวันนี้&rdquo;
+                  อัปเดตข้อมูลขึ้น Google Sheet อัตโนมัติทุกครั้งที่มีการเปลี่ยนแปลง
                 </span>
                 <input
                   type="checkbox"

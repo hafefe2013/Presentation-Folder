@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardEdit, Cloud, History, Image as ImageIcon, PlusCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardEdit, Cloud, History, Image as ImageIcon, PlusCircle, RefreshCw } from 'lucide-react';
 import {
   ReportDraft,
   UnitFolderItem,
@@ -14,11 +14,11 @@ import {
   createReferenceSampleReport,
 } from './data/defaults';
 import {
-  decodeHandoverToken,
   loadActiveDraft,
   loadHistoryData,
   mergeReports,
   normalizeReport,
+  parseHandoverHash,
   saveActiveDraft,
   saveHistoryData,
   upsertReporterName,
@@ -37,18 +37,50 @@ import {
 
 type ActiveTab = 'edit' | 'preview' | 'history';
 
-export default function App() {
-  const [historyData, setHistoryData] = useState(() => loadHistoryData());
-  const [draft, setDraft] = useState<ReportDraft>(() => {
-    // Check URL hash handover link first
-    if (typeof window !== 'undefined' && window.location.hash.includes('report=')) {
-      const fromHash = decodeHandoverToken(window.location.hash);
-      if (fromHash) return fromHash;
+function parseMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function getInitialDraftState(): {
+  initialDraft: ReportDraft;
+  initialLinkSyncUrl: string | null;
+  loadedFromHash: boolean;
+} {
+  if (typeof window !== 'undefined' && window.location.hash.includes('report=')) {
+    const parsed = parseHandoverHash(window.location.hash);
+    if (parsed.report) {
+      return {
+        initialDraft: parsed.report,
+        initialLinkSyncUrl: parsed.syncUrl,
+        loadedFromHash: true,
+      };
     }
-    const savedDraft = loadActiveDraft();
-    if (savedDraft) return savedDraft;
-    return createReferenceSampleReport();
-  });
+  }
+  const savedDraft = loadActiveDraft();
+  if (savedDraft) {
+    return {
+      initialDraft: savedDraft,
+      initialLinkSyncUrl: null,
+      loadedFromHash: false,
+    };
+  }
+  return {
+    initialDraft: createReferenceSampleReport(),
+    initialLinkSyncUrl: null,
+    loadedFromHash: false,
+  };
+}
+
+export default function App() {
+  const initialRef = useRef<ReturnType<typeof getInitialDraftState> | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = getInitialDraftState();
+  }
+
+  const [historyData, setHistoryData] = useState(() => loadHistoryData());
+  const [draft, setDraft] = useState<ReportDraft>(() => initialRef.current!.initialDraft);
   const [activeTab, setActiveTab] = useState<ActiveTab>('edit');
   const [toast, setToast] = useState<string | null>(null);
   const [transferUndo, setTransferUndo] = useState<{
@@ -59,6 +91,24 @@ export default function App() {
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(() => loadCloudSyncConfig());
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [isPullingCloud, setIsPullingCloud] = useState(false);
+  const [pendingLinkSyncUrl, setPendingLinkSyncUrl] = useState<string | null>(() => {
+    const saved = loadCloudSyncConfig();
+    const fromLink = initialRef.current!.initialLinkSyncUrl;
+    return !saved.scriptUrl && fromLink ? fromLink : null;
+  });
+
+  const draftRef = useRef(draft);
+  const syncConfigRef = useRef(syncConfig);
+  const lastAutoPullAtRef = useRef(0);
+  const didInitHashRef = useRef(false);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    syncConfigRef.current = syncConfig;
+  }, [syncConfig]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -66,20 +116,9 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 2800);
+    const t = window.setTimeout(() => setToast(null), 3000);
     return () => window.clearTimeout(t);
   }, [toast]);
-
-  // Inform user if loaded from a shared handover link
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.hash.includes('report=')) {
-      const fromHash = decodeHandoverToken(window.location.hash);
-      if (fromHash) {
-        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(fromHash.dateIso)} เรียบร้อย`);
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-    }
-  }, [notify]);
 
   // Persist active draft locally
   useEffect(() => {
@@ -91,21 +130,27 @@ export default function App() {
     saveHistoryData(historyData);
   }, [historyData]);
 
-  const hasExistingForDate = useMemo(
-    () => historyData.reports.some((r) => r.dateIso === draft.dateIso && !r.isReferenceSample),
-    [historyData.reports, draft.dateIso],
-  );
-
   const latestSavedReport = historyData.reports[0] ?? null;
 
-  const handleSaveReport = useCallback(() => {
-    const nowIso = new Date().toISOString();
-    const record: ReportDraft = {
-      ...draft,
-      updatedAt: nowIso,
-      isReferenceSample: false,
-    };
+  const localSaveTimerRef = useRef<number | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const isPushingCloudRef = useRef(false);
+  const queuedCloudReportRef = useRef<ReportDraft | null>(null);
 
+  const clearAutoTimers = useCallback(() => {
+    if (localSaveTimerRef.current !== null) {
+      window.clearTimeout(localSaveTimerRef.current);
+      localSaveTimerRef.current = null;
+    }
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearAutoTimers, [clearAutoTimers]);
+
+  const upsertLocalHistory = useCallback((record: ReportDraft) => {
     setHistoryData((prev) => {
       const existingIdx = prev.reports.findIndex((r) => r.dateIso === record.dateIso);
       let nextReports: ReportDraft[];
@@ -116,77 +161,335 @@ export default function App() {
         nextReports = [record, ...prev.reports];
       }
       nextReports.sort(
-        (a, b) => b.dateIso.localeCompare(a.dateIso) || b.updatedAt.localeCompare(a.updatedAt),
+        (a, b) => b.dateIso.localeCompare(a.dateIso) || parseMs(b.updatedAt) - parseMs(a.updatedAt),
       );
       return {
         reports: nextReports,
         recentReporters: upsertReporterName(prev.recentReporters, record.reporterName),
       };
     });
+  }, []);
 
-    setDraft(record);
-    notify(`บันทึกประวัติวันที่ ${formatThaiDateCompact(record.dateIso)} เรียบร้อย`);
+  const flushCloudPush = useCallback(
+    async (record: ReportDraft, options?: { notifyOnSuccess?: string; notifyOnError?: boolean }) => {
+      const cfg = syncConfigRef.current;
+      if (!cfg.scriptUrl) return;
 
-    // Auto-sync row to Google Sheet if configured
-    if (syncConfig.scriptUrl && syncConfig.autoSyncOnSave) {
-      pushReportToGoogle(syncConfig, record).then((res) => {
+      if (isPushingCloudRef.current) {
+        queuedCloudReportRef.current = record;
+        return;
+      }
+
+      isPushingCloudRef.current = true;
+      try {
+        const res = await pushReportToGoogle(cfg, record);
         if (res.ok) {
-          if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
-            const updated = { ...syncConfig, spreadsheetUrl: res.spreadsheetUrl };
+          if (res.spreadsheetUrl && res.spreadsheetUrl !== cfg.spreadsheetUrl) {
+            const updated = { ...cfg, spreadsheetUrl: res.spreadsheetUrl };
             setSyncConfig(updated);
             saveCloudSyncConfig(updated);
           }
-          notify(`บันทึกและซิงก์วันที่ ${formatThaiDateCompact(record.dateIso)} ขึ้น Google Sheet แล้ว`);
-        } else {
-          notify(`บันทึกในเครื่องแล้ว (แต่ซิงก์ Google Sheet ไม่สำเร็จ: ${res.error || 'ตรวจสอบการเชื่อมต่อ'})`);
+          if (options?.notifyOnSuccess) {
+            notify(options.notifyOnSuccess);
+          }
+        } else if (options?.notifyOnError) {
+          notify(`บันทึกในเครื่องแล้ว (ซิงก์ Google Sheet ไม่สำเร็จ: ${res.error || 'ตรวจสอบการเชื่อมต่อ'})`);
         }
-      });
-    }
-  }, [draft, notify, syncConfig]);
+      } finally {
+        isPushingCloudRef.current = false;
+        const queued = queuedCloudReportRef.current;
+        if (queued) {
+          queuedCloudReportRef.current = null;
+          void flushCloudPush(queued, { notifyOnError: true });
+        }
+      }
+    },
+    [notify],
+  );
+
+  const commitReportToHistoryAndCloud = useCallback(
+    (nextDraft: ReportDraft, options?: { successMessage?: string }) => {
+      clearAutoTimers();
+      const record: ReportDraft = {
+        ...nextDraft,
+        updatedAt: new Date().toISOString(),
+        isReferenceSample: false,
+      };
+      upsertLocalHistory(record);
+      setDraft(record);
+
+      const cfg = syncConfigRef.current;
+      const baseMsg =
+        options?.successMessage ?? `อัปเดตประวัติวันที่ ${formatThaiDateCompact(record.dateIso)} แล้ว`;
+      notify(baseMsg);
+
+      if (cfg.scriptUrl && cfg.autoSyncOnSave) {
+        void flushCloudPush(record, {
+          notifyOnSuccess: options?.successMessage
+            ? `${options.successMessage} และอัปเดตขึ้น Google Sheet แล้ว`
+            : `อัปเดตวันที่ ${formatThaiDateCompact(record.dateIso)} ขึ้น Google Sheet แล้ว`,
+          notifyOnError: true,
+        });
+      }
+    },
+    [clearAutoTimers, flushCloudPush, notify, upsertLocalHistory],
+  );
+
+  const handleUserEditDraft = useCallback(
+    (nextDraft: ReportDraft) => {
+      const record: ReportDraft = {
+        ...nextDraft,
+        updatedAt: new Date().toISOString(),
+        isReferenceSample: false,
+      };
+      setDraft(record);
+
+      if (localSaveTimerRef.current !== null) {
+        window.clearTimeout(localSaveTimerRef.current);
+      }
+      localSaveTimerRef.current = window.setTimeout(() => {
+        localSaveTimerRef.current = null;
+        upsertLocalHistory(record);
+      }, 350);
+
+      const cfg = syncConfigRef.current;
+      if (cfg.scriptUrl && cfg.autoSyncOnSave) {
+        if (cloudSyncTimerRef.current !== null) {
+          window.clearTimeout(cloudSyncTimerRef.current);
+        }
+        cloudSyncTimerRef.current = window.setTimeout(() => {
+          cloudSyncTimerRef.current = null;
+          void flushCloudPush(record, { notifyOnError: true });
+        }, 1100);
+      }
+    },
+    [flushCloudPush, upsertLocalHistory],
+  );
+
+  const handleSyncReportSilent = useCallback(
+    (reportToPush: ReportDraft) => {
+      const cfg = syncConfigRef.current;
+      if (!cfg.scriptUrl) return;
+      clearAutoTimers();
+      upsertLocalHistory(reportToPush);
+      void flushCloudPush(reportToPush);
+    },
+    [clearAutoTimers, flushCloudPush, upsertLocalHistory],
+  );
 
   const handleSaveSyncConfig = useCallback((next: CloudSyncConfig) => {
     setSyncConfig(next);
     saveCloudSyncConfig(next);
+    if (next.scriptUrl) {
+      setPendingLinkSyncUrl(null);
+    }
   }, []);
 
-  const handlePullFromGoogle = useCallback(async () => {
-    if (!syncConfig.scriptUrl) {
-      setSyncModalOpen(true);
-      return;
-    }
-    setIsPullingCloud(true);
-    try {
-      const res = await fetchReportsFromGoogle(syncConfig);
-      if (!res.ok) {
-        notify(res.error || 'ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ');
-        return;
-      }
-      if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
-        const updated = { ...syncConfig, spreadsheetUrl: res.spreadsheetUrl };
-        setSyncConfig(updated);
-        saveCloudSyncConfig(updated);
-      }
-      if (res.reports.length === 0) {
-        notify('เชื่อมต่อได้แล้ว แต่ยังไม่มีประวัติใน Google Sheet');
-        return;
-      }
-      setHistoryData((prev) => {
-        const { merged, addedCount, updatedCount } = mergeReports(prev.reports, res.reports);
-        let reporters = prev.recentReporters;
-        for (const r of res.reports) {
-          if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
+  const pullLatestFromGoogle = useCallback(
+    async (options?: {
+      silent?: boolean;
+      overrideUrl?: string;
+      targetDateIso?: string;
+      forceReplaceDraft?: boolean;
+      notifyOnDraftUpdate?: boolean;
+    }) => {
+      const cfg = syncConfigRef.current;
+      const effectiveUrl = (options?.overrideUrl || cfg.scriptUrl || '').trim();
+      if (!effectiveUrl) {
+        if (!options?.silent) {
+          setSyncModalOpen(true);
         }
-        notify(`ดึงประวัติจาก Google Sheet แล้ว (เพิ่ม ${addedCount} · อัปเดต ${updatedCount})`);
-        return { reports: merged, recentReporters: reporters };
+        return;
+      }
+
+      const fetchCfg: CloudSyncConfig = options?.overrideUrl && options.overrideUrl !== cfg.scriptUrl
+        ? { scriptUrl: effectiveUrl, passcode: '', autoSyncOnSave: true, spreadsheetUrl: '' }
+        : cfg;
+
+      if (!options?.silent) {
+        setIsPullingCloud(true);
+      }
+      lastAutoPullAtRef.current = Date.now();
+
+      try {
+        const res = await fetchReportsFromGoogle(fetchCfg);
+        if (!res.ok) {
+          if (options?.overrideUrl && !cfg.scriptUrl && (res.error || '').includes('รหัสผ่าน')) {
+            setPendingLinkSyncUrl(effectiveUrl);
+            notify('ลิงก์นี้เชื่อม Google Sheet แบบมีรหัสผ่านทีม กรุณากดเชื่อมและใส่รหัสผ่านเพื่อดูข้อมูลล่าสุด');
+          } else if (!options?.silent) {
+            notify(res.error || 'ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ');
+          }
+          return;
+        }
+
+        if (
+          !options?.overrideUrl &&
+          res.spreadsheetUrl &&
+          res.spreadsheetUrl !== cfg.spreadsheetUrl
+        ) {
+          const updated = { ...cfg, spreadsheetUrl: res.spreadsheetUrl };
+          setSyncConfig(updated);
+          saveCloudSyncConfig(updated);
+        }
+
+        if (res.reports.length === 0) {
+          if (!options?.silent) {
+            notify('เชื่อมต่อได้แล้ว แต่ยังไม่มีประวัติใน Google Sheet');
+          }
+          return;
+        }
+
+        setHistoryData((prev) => {
+          const { merged, addedCount, updatedCount } = mergeReports(prev.reports, res.reports);
+          let reporters = prev.recentReporters;
+          for (const r of res.reports) {
+            if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
+          }
+          if (!options?.silent) {
+            notify(`ดึงประวัติจาก Google Sheet แล้ว (เพิ่ม ${addedCount} · อัปเดต ${updatedCount})`);
+          }
+          return { reports: merged, recentReporters: reporters };
+        });
+
+        const current = draftRef.current;
+        const targetDate = options?.targetDateIso || current.dateIso;
+        const matchingFromCloud = res.reports.find((r) => r.dateIso === targetDate);
+        if (matchingFromCloud) {
+          const cloudTime = parseMs(matchingFromCloud.updatedAt);
+          const localTime = parseMs(current.updatedAt);
+          const shouldUpdateDraft =
+            options?.forceReplaceDraft ||
+            current.dateIso !== targetDate ||
+            current.isReferenceSample ||
+            cloudTime > localTime;
+          if (shouldUpdateDraft) {
+            setDraft({
+              ...matchingFromCloud,
+              commanderItems: matchingFromCloud.commanderItems.map((i) => ({ ...i })),
+              deputyItems: matchingFromCloud.deputyItems.map((i) => ({ ...i })),
+              isReferenceSample: false,
+            });
+            if (options?.notifyOnDraftUpdate || !options?.silent) {
+              notify(`อัปเดตข้อมูลล่าสุดวันที่ ${formatThaiDateCompact(matchingFromCloud.dateIso)} จาก Google Sheet แล้ว`);
+            }
+          }
+        }
+      } finally {
+        if (!options?.silent) {
+          setIsPullingCloud(false);
+        }
+      }
+    },
+    [notify],
+  );
+
+  const handlePullFromGoogle = useCallback(() => {
+    void pullLatestFromGoogle({ silent: false, notifyOnDraftUpdate: true });
+  }, [pullLatestFromGoogle]);
+
+  // Process incoming handover hash on first load
+  useEffect(() => {
+    if (didInitHashRef.current) return;
+    didInitHashRef.current = true;
+    const init = initialRef.current!;
+    if (init.loadedFromHash) {
+      const targetDate = init.initialDraft.dateIso;
+      const cfg = syncConfigRef.current;
+      const liveUrl = cfg.scriptUrl || init.initialLinkSyncUrl;
+      if (liveUrl) {
+        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(targetDate)} กำลังตรวจเวอร์ชันล่าสุด...`);
+        void pullLatestFromGoogle({
+          silent: true,
+          overrideUrl: cfg.scriptUrl ? undefined : init.initialLinkSyncUrl || undefined,
+          targetDateIso: targetDate,
+          notifyOnDraftUpdate: true,
+        });
+      } else {
+        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(targetDate)} เรียบร้อย`);
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } else if (syncConfigRef.current.scriptUrl) {
+      // Auto-check Google Sheet for newer version of the active date on open
+      void pullLatestFromGoogle({
+        silent: true,
+        targetDateIso: init.initialDraft.dateIso,
+        notifyOnDraftUpdate: true,
       });
-    } finally {
-      setIsPullingCloud(false);
     }
-  }, [syncConfig, notify]);
+  }, [notify, pullLatestFromGoogle]);
+
+  // Listen for new handover links opened while the tab is already loaded
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!window.location.hash.includes('report=')) return;
+      const parsed = parseHandoverHash(window.location.hash);
+      if (!parsed.report) return;
+      setTransferUndo(null);
+      setDraft(parsed.report);
+      setActiveTab('edit');
+
+      const cfg = syncConfigRef.current;
+      if (!cfg.scriptUrl && parsed.syncUrl) {
+        setPendingLinkSyncUrl(parsed.syncUrl);
+      }
+      const liveUrl = cfg.scriptUrl || parsed.syncUrl;
+      if (liveUrl) {
+        notify(`โหลดข้อมูลวันที่ ${formatThaiDateCompact(parsed.report.dateIso)} กำลังตรวจเวอร์ชันล่าสุด...`);
+        void pullLatestFromGoogle({
+          silent: true,
+          overrideUrl: cfg.scriptUrl ? undefined : parsed.syncUrl || undefined,
+          targetDateIso: parsed.report.dateIso,
+          notifyOnDraftUpdate: true,
+        });
+      } else {
+        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(parsed.report.dateIso)} เรียบร้อย`);
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    };
+
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [notify, pullLatestFromGoogle]);
+
+  // Silently check for newer Google Sheet updates when returning to this tab
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cfg = syncConfigRef.current;
+      const urlToCheck = cfg.scriptUrl || pendingLinkSyncUrl;
+      if (!urlToCheck) return;
+      if (Date.now() - lastAutoPullAtRef.current < 8000) return;
+      void pullLatestFromGoogle({
+        silent: true,
+        overrideUrl: cfg.scriptUrl ? undefined : pendingLinkSyncUrl || undefined,
+        targetDateIso: draftRef.current.dateIso,
+        notifyOnDraftUpdate: true,
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [pendingLinkSyncUrl, pullLatestFromGoogle]);
+
+  const handleConnectPendingLink = useCallback(() => {
+    if (!pendingLinkSyncUrl) return;
+    const next: CloudSyncConfig = {
+      scriptUrl: pendingLinkSyncUrl,
+      passcode: '',
+      autoSyncOnSave: true,
+      spreadsheetUrl: '',
+    };
+    setSyncConfig(next);
+    saveCloudSyncConfig(next);
+    setPendingLinkSyncUrl(null);
+    setSyncModalOpen(true);
+    notify('กรอก URL ของทีมให้แล้ว กดบันทึกหรือใส่รหัสผ่านทีม (ถ้ามี)');
+  }, [pendingLinkSyncUrl, notify]);
 
   const handleNewTodayReport = () => {
     const today = getTodayIso();
     const lastReporter = historyData.recentReporters[0] ?? '';
+    clearAutoTimers();
     setTransferUndo(null);
     setDraft(createBlankReportForDate(today, lastReporter));
     setActiveTab('edit');
@@ -195,14 +498,14 @@ export default function App() {
 
   const handleClearCounts = () => {
     setTransferUndo(null);
-    setDraft((prev) => ({
-      ...prev,
-      commanderItems: prev.commanderItems.map((i) => ({ ...i, count: 0 })),
-      deputyItems: prev.deputyItems.map((i) => ({ ...i, count: 0 })),
-      updatedAt: new Date().toISOString(),
-      isReferenceSample: false,
-    }));
-    notify('ล้างตัวเลขทุกฝ่ายเป็น 0 แล้ว');
+    commitReportToHistoryAndCloud(
+      {
+        ...draft,
+        commanderItems: draft.commanderItems.map((i) => ({ ...i, count: 0 })),
+        deputyItems: draft.deputyItems.map((i) => ({ ...i, count: 0 })),
+      },
+      { successMessage: 'ล้างตัวเลขทุกฝ่ายเป็น 0 แล้ว' },
+    );
   };
 
   const handleForwardDeputyToCommander = () => {
@@ -239,34 +542,38 @@ export default function App() {
       deputyItems: prevDep,
       transferredCount: depTotal,
     });
-    setDraft((prev) => ({
-      ...prev,
-      commanderItems: nextCmd,
-      deputyItems: nextDep,
-      updatedAt: new Date().toISOString(),
-      isReferenceSample: false,
-    }));
-    notify(`โอนยอด ${depTotal} แฟ้มไปรวมกับ บ้าน ผบ.ร.151 แล้ว (ยอด รองฯ = 0)`);
+    commitReportToHistoryAndCloud(
+      {
+        ...draft,
+        commanderItems: nextCmd,
+        deputyItems: nextDep,
+      },
+      { successMessage: `โอนยอด ${depTotal} แฟ้มไปรวมกับ บ้าน ผบ.ร.151 แล้ว (ยอด รองฯ = 0)` },
+    );
   };
 
   const handleUndoForward = () => {
     if (!transferUndo) return;
-    setDraft((prev) => ({
-      ...prev,
+    const restored: ReportDraft = {
+      ...draft,
       commanderItems: transferUndo.commanderItems.map((i) => ({ ...i })),
       deputyItems: transferUndo.deputyItems.map((i) => ({ ...i })),
-      updatedAt: new Date().toISOString(),
-      isReferenceSample: false,
-    }));
+    };
     setTransferUndo(null);
-    notify('ย้อนกลับยอดก่อนโอนแฟ้มเรียบร้อยแล้ว');
+    commitReportToHistoryAndCloud(restored, {
+      successMessage: 'ย้อนกลับยอดก่อนโอนแฟ้มเรียบร้อยแล้ว',
+    });
   };
 
   const handleLoadLatestTemplate = () => {
     if (!latestSavedReport) return;
     setTransferUndo(null);
-    setDraft(cloneReportForNewDate(latestSavedReport, draft.dateIso, draft.reporterName));
-    notify(`ดึงรายการและยอดจากวันที่ ${formatThaiDateCompact(latestSavedReport.dateIso)} มาใช้แล้ว`);
+    commitReportToHistoryAndCloud(
+      cloneReportForNewDate(latestSavedReport, draft.dateIso, draft.reporterName),
+      {
+        successMessage: `ดึงรายการและยอดจากวันที่ ${formatThaiDateCompact(latestSavedReport.dateIso)} มาใช้แล้ว`,
+      },
+    );
   };
 
   const handleLoadReport = (report: ReportDraft, goToPreview = false) => {
@@ -360,6 +667,20 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {syncConfig.scriptUrl && (
+              <button
+                type="button"
+                disabled={isPullingCloud}
+                onClick={handlePullFromGoogle}
+                aria-label="ดึงข้อมูลล่าสุดจาก Google Sheet"
+                title="ดึงข้อมูลล่าสุดจาก Google Sheet"
+                className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${isPullingCloud ? 'animate-spin text-[#0B62C4]' : ''}`} />
+                <span className="hidden md:inline">ดึงล่าสุด</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setSyncModalOpen(true)}
@@ -390,6 +711,30 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 lg:pb-10">
+        {!syncConfig.scriptUrl && pendingLinkSyncUrl && (
+          <div className="mb-4 rounded-2xl border border-[#B7D8FA] bg-[#E8F3FF] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-xs sm:text-sm text-[#084D9C] font-medium leading-snug">
+              ลิงก์นี้เชื่อม Google Sheet ของทีมอยู่ กดเพื่อเชื่อมต่อถาวรบนเครื่องนี้และรับอัปเดตล่าสุดอัตโนมัติ
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleConnectPendingLink}
+                className="min-h-[36px] px-3 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] text-white text-xs font-semibold whitespace-nowrap transition-colors"
+              >
+                เชื่อม Sheet ทีมนี้
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingLinkSyncUrl(null)}
+                className="min-h-[36px] px-2.5 rounded-xl text-[#084D9C] hover:bg-[#DCEEFF] text-xs font-medium whitespace-nowrap transition-colors"
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Desktop Split Workspace (Editor + Sticky Live JPG Preview) */}
         {activeTab !== 'history' && (
           <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start">
@@ -397,11 +742,12 @@ export default function App() {
               <ReportEditor
                 draft={draft}
                 recentReporters={historyData.recentReporters}
-                hasExistingForDate={hasExistingForDate}
                 latestSavedReport={latestSavedReport}
                 lastTransferCount={transferUndo?.transferredCount ?? null}
-                onChangeDraft={setDraft}
-                onSaveReport={handleSaveReport}
+                onChangeDraft={handleUserEditDraft}
+                onCommitDraft={(nextDraft, msg) =>
+                  commitReportToHistoryAndCloud(nextDraft, { successMessage: msg })
+                }
                 onClearCounts={handleClearCounts}
                 onForwardDeputyToCommander={handleForwardDeputyToCommander}
                 onUndoForward={handleUndoForward}
@@ -415,14 +761,13 @@ export default function App() {
             >
               <InfographicPreview
                 draft={draft}
-                hasExistingForDate={hasExistingForDate}
                 syncConfig={syncConfig}
                 onOpenSyncModal={() => setSyncModalOpen(true)}
                 onUpdateSpreadsheetUrl={(spreadsheetUrl) =>
                   handleSaveSyncConfig({ ...syncConfig, spreadsheetUrl })
                 }
-                onChangeDraft={setDraft}
-                onSaveReport={handleSaveReport}
+                onChangeDraft={handleUserEditDraft}
+                onSyncReportSilent={handleSyncReportSilent}
                 onNotify={notify}
               />
             </div>
