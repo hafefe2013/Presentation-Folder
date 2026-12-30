@@ -323,7 +323,7 @@ export default function App() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 lg:gap-8">
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <img
-              src="/assets/aistudio/1798548146550_537e1148.jpg"
+              src={`${import.meta.env.BASE_URL}assets/aistudio/1798548146550_537e1148.jpg`}
               alt="ตรากรมทหารราบที่ 151"
               className="w-9 h-9 rounded-full object-contain bg-white p-0.5 shrink-0 border border-amber-300"
               referrerPolicy="no-referrer"

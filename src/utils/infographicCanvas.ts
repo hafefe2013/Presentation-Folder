@@ -3,7 +3,7 @@ import { ReportDraft, UnitFolderItem, formatThaiDateLong, getGrandTotal, getSect
 export const CANVAS_WIDTH = 1080;
 export const CANVAS_HEIGHT = 1528;
 
-const CREST_SRC = '/assets/aistudio/1798548146550_537e1148.jpg';
+const CREST_SRC = `${import.meta.env.BASE_URL}assets/aistudio/1798548146550_537e1148.jpg`;
 let cachedCrestPromise: Promise<HTMLImageElement | null> | null = null;
 
 function loadCrestImage(): Promise<HTMLImageElement | null> {
