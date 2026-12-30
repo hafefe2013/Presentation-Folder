@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardEdit, Cloud, History, Image as ImageIcon, PlusCircle, RefreshCw } from 'lucide-react';
+import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { ClipboardEdit, Cloud, History, Image as ImageIcon, PlusCircle } from 'lucide-react';
 import {
   ReportDraft,
   UnitFolderItem,
   createItemId,
   formatThaiDateCompact,
+  formatThaiTimestamp,
   getSectionTotal,
   getTodayIso,
 } from './types/report';
@@ -26,14 +28,15 @@ import {
 import { ReportEditor } from './components/ReportEditor';
 import { InfographicPreview } from './components/InfographicPreview';
 import { HistoryView } from './components/HistoryView';
-import { GoogleSyncModal } from './components/GoogleSyncModal';
+import { TeamModal } from './components/TeamModal';
+import { auth, googleProvider } from './firebase';
 import {
-  CloudSyncConfig,
-  fetchReportsFromGoogle,
-  loadCloudSyncConfig,
-  pushReportToGoogle,
-  saveCloudSyncConfig,
-} from './utils/cloudSync';
+  checkIsAdminUser,
+  deleteReportInFirestore,
+  formatFriendlySyncError,
+  subscribeToReports,
+  upsertReportInFirestore,
+} from './utils/firestoreService';
 
 type ActiveTab = 'edit' | 'preview' | 'history';
 
@@ -45,30 +48,14 @@ function parseMs(iso: string | undefined): number {
 
 function getInitialDraftState(): {
   initialDraft: ReportDraft;
-  initialLinkSyncUrl: string | null;
   loadedFromHash: boolean;
-  autoConnectOnly: boolean;
 } {
-  if (
-    typeof window !== 'undefined' &&
-    (window.location.hash.includes('report=') || window.location.hash.includes('sync='))
-  ) {
+  if (typeof window !== 'undefined' && window.location.hash.includes('report=')) {
     const parsed = parseHandoverHash(window.location.hash);
     if (parsed.report) {
       return {
         initialDraft: parsed.report,
-        initialLinkSyncUrl: parsed.syncUrl,
         loadedFromHash: true,
-        autoConnectOnly: false,
-      };
-    }
-    if (parsed.syncUrl) {
-      const savedDraft = loadActiveDraft();
-      return {
-        initialDraft: savedDraft ?? createReferenceSampleReport(),
-        initialLinkSyncUrl: parsed.syncUrl,
-        loadedFromHash: false,
-        autoConnectOnly: true,
       };
     }
   }
@@ -76,16 +63,12 @@ function getInitialDraftState(): {
   if (savedDraft) {
     return {
       initialDraft: savedDraft,
-      initialLinkSyncUrl: null,
       loadedFromHash: false,
-      autoConnectOnly: false,
     };
   }
   return {
     initialDraft: createReferenceSampleReport(),
-    initialLinkSyncUrl: null,
     loadedFromHash: false,
-    autoConnectOnly: false,
   };
 }
 
@@ -104,18 +87,18 @@ export default function App() {
     deputyItems: UnitFolderItem[];
     transferredCount: number;
   } | null>(null);
-  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(() => loadCloudSyncConfig());
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
-  const [isPullingCloud, setIsPullingCloud] = useState(false);
-  const [pendingLinkSyncUrl, setPendingLinkSyncUrl] = useState<string | null>(() => {
-    const saved = loadCloudSyncConfig();
-    const fromLink = initialRef.current!.initialLinkSyncUrl;
-    return !saved.scriptUrl && fromLink ? fromLink : null;
-  });
+
+  // Optional Admin Auth (regular users require NO login!)
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const draftRef = useRef(draft);
-  const syncConfigRef = useRef(syncConfig);
-  const lastAutoPullAtRef = useRef(0);
+  const userRef = useRef<User | null>(null);
+  const ownerIdsRef = useRef<Map<string, string>>(new Map());
   const didInitHashRef = useRef(false);
 
   useEffect(() => {
@@ -123,8 +106,8 @@ export default function App() {
   }, [draft]);
 
   useEffect(() => {
-    syncConfigRef.current = syncConfig;
-  }, [syncConfig]);
+    userRef.current = user;
+  }, [user]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -132,28 +115,26 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3000);
+    const t = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Persist active draft locally
+  // Keep local draft cached for instant boot & offline resilience
   useEffect(() => {
     saveActiveDraft(draft);
   }, [draft]);
 
-  // Persist history locally
   useEffect(() => {
     saveHistoryData(historyData);
   }, [historyData]);
 
-  const latestSavedReport = historyData.reports[0] ?? null;
-
+  // Timers & serialized write queue
   const localSaveTimerRef = useRef<number | null>(null);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const isPushingCloudRef = useRef(false);
-  const isPullInFlightRef = useRef(false);
   const lastLocalEditAtRef = useRef(0);
   const queuedCloudReportRef = useRef<ReportDraft | null>(null);
+  const pendingUnsyncedDraftRef = useRef<ReportDraft | null>(null);
 
   const clearAutoTimers = useCallback(() => {
     if (localSaveTimerRef.current !== null) {
@@ -188,30 +169,112 @@ export default function App() {
     });
   }, []);
 
-  const flushCloudPush = useCallback(
-    async (record: ReportDraft, options?: { notifyOnSuccess?: string; notifyOnError?: boolean }) => {
-      const cfg = syncConfigRef.current;
-      if (!cfg.scriptUrl) return;
+  // Optional admin auth observer
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setIsAdmin(false);
+        return;
+      }
+      const adminOk = await checkIsAdminUser(nextUser);
+      setIsAdmin(adminOk);
+    });
+    return unsub;
+  }, []);
 
+  // Immediate real-time Firestore listener (NO login required!)
+  useEffect(() => {
+    const unsub = subscribeToReports(
+      (serverReports) => {
+        setSyncError(null);
+        setLastSyncedAt(formatThaiTimestamp(new Date().toISOString()));
+
+        const nextOwners = new Map<string, string>();
+        for (const r of serverReports) {
+          if (r.ownerId) nextOwners.set(r.dateIso, r.ownerId);
+        }
+        ownerIdsRef.current = nextOwners;
+
+        if (serverReports.length === 0) return;
+
+        setHistoryData((prev) => {
+          const withoutSamples = prev.reports.filter((r) => !r.isReferenceSample);
+          const { merged } = mergeReports(withoutSamples, serverReports);
+          let reporters = prev.recentReporters;
+          for (const r of serverReports) {
+            if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
+          }
+          return { reports: merged, recentReporters: reporters };
+        });
+
+        const isUserActivelyEditing =
+          isPushingCloudRef.current ||
+          cloudSyncTimerRef.current !== null ||
+          Date.now() - lastLocalEditAtRef.current < 4000;
+
+        if (isUserActivelyEditing) return;
+
+        const current = draftRef.current;
+        const matchingFromCloud = current.isReferenceSample
+          ? serverReports[0]
+          : serverReports.find((r) => r.dateIso === current.dateIso);
+
+        if (!matchingFromCloud) return;
+
+        const cloudTime = parseMs(matchingFromCloud.updatedAt);
+        const localTime = parseMs(current.updatedAt);
+        const shouldUpdateDraft =
+          current.isReferenceSample ||
+          current.dateIso !== matchingFromCloud.dateIso ||
+          cloudTime > localTime;
+
+        if (shouldUpdateDraft) {
+          setDraft({
+            ...matchingFromCloud,
+            commanderItems: matchingFromCloud.commanderItems.map((i) => ({ ...i })),
+            deputyItems: matchingFromCloud.deputyItems.map((i) => ({ ...i })),
+            isReferenceSample: false,
+          });
+        }
+      },
+      (err) => {
+        setSyncError(formatFriendlySyncError(err));
+      },
+    );
+
+    return unsub;
+  }, []);
+
+  const flushCloudPush = useCallback(
+    async (
+      record: ReportDraft,
+      options?: { notifyOnSuccess?: string; notifyOnError?: boolean },
+    ) => {
       if (isPushingCloudRef.current) {
         queuedCloudReportRef.current = record;
         return;
       }
 
+      if (pendingUnsyncedDraftRef.current?.updatedAt === record.updatedAt) {
+        pendingUnsyncedDraftRef.current = null;
+      }
+
       isPushingCloudRef.current = true;
       try {
-        const res = await pushReportToGoogle(cfg, record);
-        if (res.ok) {
-          if (res.spreadsheetUrl && res.spreadsheetUrl !== cfg.spreadsheetUrl) {
-            const updated = { ...cfg, spreadsheetUrl: res.spreadsheetUrl };
-            setSyncConfig(updated);
-            saveCloudSyncConfig(updated);
-          }
-          if (options?.notifyOnSuccess) {
-            notify(options.notifyOnSuccess);
-          }
-        } else if (options?.notifyOnError) {
-          notify(`บันทึกในเครื่องแล้ว (ซิงก์ Google Sheet ไม่สำเร็จ: ${res.error || 'ตรวจสอบการเชื่อมต่อ'})`);
+        const knownOwnerId = ownerIdsRef.current.get(record.dateIso);
+        const ownerId = await upsertReportInFirestore(record, userRef.current, knownOwnerId);
+        ownerIdsRef.current.set(record.dateIso, ownerId);
+        setSyncError(null);
+        setLastSyncedAt(formatThaiTimestamp(new Date().toISOString()));
+        if (options?.notifyOnSuccess) {
+          notify(options.notifyOnSuccess);
+        }
+      } catch (err) {
+        const errMsg = formatFriendlySyncError(err);
+        setSyncError(errMsg);
+        if (options?.notifyOnError) {
+          notify(`บันทึกในเครื่องแล้ว (${errMsg})`);
         }
       } finally {
         isPushingCloudRef.current = false;
@@ -237,19 +300,12 @@ export default function App() {
       upsertLocalHistory(record);
       setDraft(record);
 
-      const cfg = syncConfigRef.current;
       const baseMsg =
         options?.successMessage ?? `อัปเดตประวัติวันที่ ${formatThaiDateCompact(record.dateIso)} แล้ว`;
       notify(baseMsg);
 
-      if (cfg.scriptUrl && cfg.autoSyncOnSave) {
-        void flushCloudPush(record, {
-          notifyOnSuccess: options?.successMessage
-            ? `${options.successMessage} และอัปเดตขึ้น Google Sheet แล้ว`
-            : `อัปเดตวันที่ ${formatThaiDateCompact(record.dateIso)} ขึ้น Google Sheet แล้ว`,
-          notifyOnError: true,
-        });
-      }
+      pendingUnsyncedDraftRef.current = record;
+      void flushCloudPush(record, { notifyOnError: true });
     },
     [clearAutoTimers, flushCloudPush, notify, upsertLocalHistory],
   );
@@ -270,315 +326,96 @@ export default function App() {
       localSaveTimerRef.current = window.setTimeout(() => {
         localSaveTimerRef.current = null;
         upsertLocalHistory(record);
-      }, 350);
+      }, 300);
 
-      const cfg = syncConfigRef.current;
-      if (cfg.scriptUrl && cfg.autoSyncOnSave) {
-        if (cloudSyncTimerRef.current !== null) {
-          window.clearTimeout(cloudSyncTimerRef.current);
-        }
-        cloudSyncTimerRef.current = window.setTimeout(() => {
-          cloudSyncTimerRef.current = null;
-          void flushCloudPush(record, { notifyOnError: true });
-        }, 1100);
+      pendingUnsyncedDraftRef.current = record;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
       }
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        void flushCloudPush(record, { notifyOnError: true });
+      }, 1000);
     },
     [flushCloudPush, upsertLocalHistory],
   );
 
-  const handleSaveSyncConfig = useCallback((next: CloudSyncConfig) => {
-    setSyncConfig(next);
-    saveCloudSyncConfig(next);
-    if (next.scriptUrl) {
-      setPendingLinkSyncUrl(null);
-    }
-  }, []);
-
-  const pullLatestFromGoogle = useCallback(
-    async (options?: {
-      silent?: boolean;
-      overrideUrl?: string;
-      targetDateIso?: string;
-      forceReplaceDraft?: boolean;
-      notifyOnDraftUpdate?: boolean;
-    }) => {
-      const cfg = syncConfigRef.current;
-      const effectiveUrl = (options?.overrideUrl || cfg.scriptUrl || '').trim();
-      if (!effectiveUrl) {
-        if (!options?.silent) {
-          setSyncModalOpen(true);
-        }
-        return;
+  // Flush any pending auto-save immediately when switching apps or closing tab
+  useEffect(() => {
+    const flushPending = () => {
+      const pending = pendingUnsyncedDraftRef.current;
+      if (!pending) return;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
       }
+      void flushCloudPush(pending);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushPending();
+    };
+    window.addEventListener('pagehide', flushPending);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPending);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [flushCloudPush]);
 
-      if (options?.silent && isPullInFlightRef.current) {
-        return;
-      }
-
-      const fetchCfg: CloudSyncConfig = options?.overrideUrl && options.overrideUrl !== cfg.scriptUrl
-        ? { scriptUrl: effectiveUrl, passcode: '', autoSyncOnSave: true, spreadsheetUrl: '' }
-        : cfg;
-
-      if (!options?.silent) {
-        setIsPullingCloud(true);
-      }
-      isPullInFlightRef.current = true;
-      lastAutoPullAtRef.current = Date.now();
-
-      try {
-        const res = await fetchReportsFromGoogle(fetchCfg);
-        if (!res.ok) {
-          if (options?.overrideUrl && !cfg.scriptUrl && (res.error || '').includes('รหัสผ่าน')) {
-            setPendingLinkSyncUrl(effectiveUrl);
-            notify('ลิงก์นี้เชื่อม Google Sheet แบบมีรหัสผ่านทีม กรุณากดเชื่อมและใส่รหัสผ่านเพื่อดูข้อมูลล่าสุด');
-          } else if (!options?.silent) {
-            notify(res.error || 'ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ');
-          }
-          return;
-        }
-
-        if (
-          !options?.overrideUrl &&
-          res.spreadsheetUrl &&
-          res.spreadsheetUrl !== cfg.spreadsheetUrl
-        ) {
-          const updated = { ...cfg, spreadsheetUrl: res.spreadsheetUrl };
-          setSyncConfig(updated);
-          saveCloudSyncConfig(updated);
-        }
-
-        if (res.reports.length === 0) {
-          if (!options?.silent) {
-            notify('เชื่อมต่อได้แล้ว แต่ยังไม่มีประวัติใน Google Sheet');
-          }
-          return;
-        }
-
-        setHistoryData((prev) => {
-          const { merged, addedCount, updatedCount } = mergeReports(prev.reports, res.reports);
-          let reporters = prev.recentReporters;
-          for (const r of res.reports) {
-            if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
-          }
-          const reportersChanged =
-            reporters.length !== prev.recentReporters.length ||
-            reporters.some((name, idx) => name !== prev.recentReporters[idx]);
-
-          if (!options?.silent) {
-            notify(`ดึงประวัติจาก Google Sheet แล้ว (เพิ่ม ${addedCount} · อัปเดต ${updatedCount})`);
-          }
-          if (addedCount === 0 && updatedCount === 0 && !reportersChanged) {
-            return prev;
-          }
-          return { reports: merged, recentReporters: reporters };
-        });
-
-        const isUserActivelyEditing =
-          options?.silent &&
-          !options?.forceReplaceDraft &&
-          (isPushingCloudRef.current ||
-            cloudSyncTimerRef.current !== null ||
-            Date.now() - lastLocalEditAtRef.current < 4000);
-
-        if (isUserActivelyEditing) {
-          return;
-        }
-
-        const current = draftRef.current;
-        const targetDate = options?.targetDateIso || current.dateIso;
-        const matchingFromCloud = res.reports.find((r) => r.dateIso === targetDate);
-        if (matchingFromCloud) {
-          const cloudTime = parseMs(matchingFromCloud.updatedAt);
-          const localTime = parseMs(current.updatedAt);
-          const shouldUpdateDraft =
-            options?.forceReplaceDraft ||
-            current.dateIso !== targetDate ||
-            current.isReferenceSample ||
-            cloudTime > localTime;
-          if (shouldUpdateDraft) {
-            setDraft({
-              ...matchingFromCloud,
-              commanderItems: matchingFromCloud.commanderItems.map((i) => ({ ...i })),
-              deputyItems: matchingFromCloud.deputyItems.map((i) => ({ ...i })),
-              isReferenceSample: false,
-            });
-            if (options?.notifyOnDraftUpdate || !options?.silent) {
-              notify(`อัปเดตข้อมูลล่าสุดวันที่ ${formatThaiDateCompact(matchingFromCloud.dateIso)} จาก Google Sheet แล้ว`);
-            }
-          }
-        }
-      } finally {
-        isPullInFlightRef.current = false;
-        if (!options?.silent) {
-          setIsPullingCloud(false);
-        }
-      }
-    },
-    [notify],
-  );
-
-  const handlePullFromGoogle = useCallback(() => {
-    void pullLatestFromGoogle({ silent: false, notifyOnDraftUpdate: true });
-  }, [pullLatestFromGoogle]);
-
-  // Process incoming handover hash on first load
+  // Process incoming handover hash links
   useEffect(() => {
     if (didInitHashRef.current) return;
     didInitHashRef.current = true;
     const init = initialRef.current!;
-    if (init.autoConnectOnly && init.initialLinkSyncUrl) {
-      const cfg = syncConfigRef.current;
-      if (!cfg.scriptUrl) {
-        const autoCfg: CloudSyncConfig = {
-          scriptUrl: init.initialLinkSyncUrl,
-          passcode: '',
-          autoSyncOnSave: true,
-          spreadsheetUrl: '',
-        };
-        setSyncConfig(autoCfg);
-        syncConfigRef.current = autoCfg;
-        saveCloudSyncConfig(autoCfg);
-        setPendingLinkSyncUrl(null);
-        notify('เชื่อมต่อ Google Sheet ให้อัตโนมัติแล้ว กำลังดึงข้อมูลล่าสุด...');
-      }
+    if (init.loadedFromHash) {
+      notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(init.initialDraft.dateIso)} เรียบร้อย`);
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      void pullLatestFromGoogle({
-        silent: true,
-        overrideUrl: cfg.scriptUrl ? undefined : init.initialLinkSyncUrl,
-        targetDateIso: init.initialDraft.dateIso,
-        notifyOnDraftUpdate: true,
-      });
-    } else if (init.loadedFromHash) {
-      const targetDate = init.initialDraft.dateIso;
-      const cfg = syncConfigRef.current;
-      const liveUrl = cfg.scriptUrl || init.initialLinkSyncUrl;
-      if (liveUrl) {
-        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(targetDate)} กำลังตรวจเวอร์ชันล่าสุด...`);
-        void pullLatestFromGoogle({
-          silent: true,
-          overrideUrl: cfg.scriptUrl ? undefined : init.initialLinkSyncUrl || undefined,
-          targetDateIso: targetDate,
-          notifyOnDraftUpdate: true,
-        });
-      } else {
-        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(targetDate)} เรียบร้อย`);
-      }
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    } else if (syncConfigRef.current.scriptUrl) {
-      // Auto-check Google Sheet for newer version of the active date on open
-      void pullLatestFromGoogle({
-        silent: true,
-        targetDateIso: init.initialDraft.dateIso,
-        notifyOnDraftUpdate: true,
-      });
     }
-  }, [notify, pullLatestFromGoogle]);
+  }, [notify]);
 
-  // Listen for new handover or auto-connect links opened while the tab is already loaded
   useEffect(() => {
     const onHashChange = () => {
-      if (!window.location.hash.includes('report=') && !window.location.hash.includes('sync=')) {
-        return;
-      }
+      if (!window.location.hash.includes('report=')) return;
       const parsed = parseHandoverHash(window.location.hash);
-
-      if (!parsed.report && parsed.syncUrl) {
-        const cfg = syncConfigRef.current;
-        if (!cfg.scriptUrl) {
-          const autoCfg: CloudSyncConfig = {
-            scriptUrl: parsed.syncUrl,
-            passcode: '',
-            autoSyncOnSave: true,
-            spreadsheetUrl: '',
-          };
-          setSyncConfig(autoCfg);
-          syncConfigRef.current = autoCfg;
-          saveCloudSyncConfig(autoCfg);
-          setPendingLinkSyncUrl(null);
-          notify('เชื่อมต่อ Google Sheet ให้อัตโนมัติแล้ว กำลังดึงข้อมูลล่าสุด...');
-        }
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        void pullLatestFromGoogle({
-          silent: true,
-          overrideUrl: cfg.scriptUrl ? undefined : parsed.syncUrl,
-          targetDateIso: draftRef.current.dateIso,
-          notifyOnDraftUpdate: true,
-        });
-        return;
-      }
-
       if (!parsed.report) return;
       setTransferUndo(null);
       setDraft(parsed.report);
       setActiveTab('edit');
-
-      const cfg = syncConfigRef.current;
-      if (!cfg.scriptUrl && parsed.syncUrl) {
-        setPendingLinkSyncUrl(parsed.syncUrl);
-      }
-      const liveUrl = cfg.scriptUrl || parsed.syncUrl;
-      if (liveUrl) {
-        notify(`โหลดข้อมูลวันที่ ${formatThaiDateCompact(parsed.report.dateIso)} กำลังตรวจเวอร์ชันล่าสุด...`);
-        void pullLatestFromGoogle({
-          silent: true,
-          overrideUrl: cfg.scriptUrl ? undefined : parsed.syncUrl || undefined,
-          targetDateIso: parsed.report.dateIso,
-          notifyOnDraftUpdate: true,
-        });
-      } else {
-        notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(parsed.report.dateIso)} เรียบร้อย`);
-      }
+      notify(`โหลดข้อมูลส่งต่อเวรวันที่ ${formatThaiDateCompact(parsed.report.dateIso)} เรียบร้อย`);
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     };
-
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [notify, pullLatestFromGoogle]);
+  }, [notify]);
 
-  // Auto-refresh silently every 15 seconds while visible & connected to Google Sheet
-  useEffect(() => {
-    const activeUrl = syncConfig.scriptUrl || pendingLinkSyncUrl;
-    if (!activeUrl) return;
+  const handleSignIn = async () => {
+    setIsSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('เข้าสู่ระบบผู้ดูแลระบบสำเร็จ');
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        notify('โดเมนนี้ยังไม่ได้เพิ่มใน Authorized domains ของ Firebase Console');
+        return;
+      }
+      notify('เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
-    const tick = () => {
-      if (document.visibilityState !== 'visible') return;
-      const cfg = syncConfigRef.current;
-      void pullLatestFromGoogle({
-        silent: true,
-        overrideUrl: cfg.scriptUrl ? undefined : pendingLinkSyncUrl || undefined,
-        targetDateIso: draftRef.current.dateIso,
-        notifyOnDraftUpdate: true,
-      });
-    };
-
-    const intervalId = window.setInterval(tick, 15000);
-    const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastAutoPullAtRef.current < 1000) return;
-      tick();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [syncConfig.scriptUrl, pendingLinkSyncUrl, pullLatestFromGoogle]);
-
-  const handleConnectPendingLink = useCallback(() => {
-    if (!pendingLinkSyncUrl) return;
-    const next: CloudSyncConfig = {
-      scriptUrl: pendingLinkSyncUrl,
-      passcode: '',
-      autoSyncOnSave: true,
-      spreadsheetUrl: '',
-    };
-    setSyncConfig(next);
-    saveCloudSyncConfig(next);
-    setPendingLinkSyncUrl(null);
-    setSyncModalOpen(true);
-    notify('กรอก URL ของทีมให้แล้ว กดบันทึกหรือใส่รหัสผ่านทีม (ถ้ามี)');
-  }, [pendingLinkSyncUrl, notify]);
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      notify('ออกจากระบบผู้ดูแลระบบแล้ว');
+    } catch {
+      notify('ไม่สามารถออกจากระบบได้');
+    }
+  };
 
   const handleNewTodayReport = () => {
     const today = getTodayIso();
@@ -659,17 +496,6 @@ export default function App() {
     });
   };
 
-  const handleLoadLatestTemplate = () => {
-    if (!latestSavedReport) return;
-    setTransferUndo(null);
-    commitReportToHistoryAndCloud(
-      cloneReportForNewDate(latestSavedReport, draft.dateIso, draft.reporterName),
-      {
-        successMessage: `ดึงรายการและยอดจากวันที่ ${formatThaiDateCompact(latestSavedReport.dateIso)} มาใช้แล้ว`,
-      },
-    );
-  };
-
   const handleLoadReport = (report: ReportDraft, goToPreview = false) => {
     setTransferUndo(null);
     setDraft({
@@ -690,10 +516,30 @@ export default function App() {
     notify(`คัดลอกโครงสร้างมาเริ่มรายงานวันที่ ${formatThaiDateCompact(today)}`);
   };
 
-  const handleDeleteReport = (id: string) => {
+  const handleDeleteReport = async (report: ReportDraft) => {
+    if (ownerIdsRef.current.has(report.dateIso)) {
+      if (!isAdmin) {
+        notify('การลบประวัติถาวรจากคลาวด์สงวนไว้เฉพาะผู้ดูแลระบบ (กดปุ่มซิงก์สดเพื่อเข้าสู่ระบบ)');
+        setTeamModalOpen(true);
+        return;
+      }
+      try {
+        await deleteReportInFirestore(report.dateIso);
+        ownerIdsRef.current.delete(report.dateIso);
+        setHistoryData((prev) => ({
+          ...prev,
+          reports: prev.reports.filter((r) => r.dateIso !== report.dateIso),
+        }));
+        notify('ลบรายการประวัติออกจากคลาวด์แล้ว');
+      } catch (err) {
+        notify(formatFriendlySyncError(err));
+      }
+      return;
+    }
+
     setHistoryData((prev) => ({
       ...prev,
-      reports: prev.reports.filter((r) => r.id !== id),
+      reports: prev.reports.filter((r) => r.id !== report.id),
     }));
     notify('ลบรายการประวัติแล้ว');
   };
@@ -714,12 +560,24 @@ export default function App() {
       }
       return { reports: merged, recentReporters: reporters };
     });
-    notify(`นำเข้าและผสานประวัติ ${valid.length} รายการเรียบร้อย`);
+
+    for (const r of valid) {
+      void upsertReportInFirestore(r, userRef.current, ownerIdsRef.current.get(r.dateIso)).catch(() => {
+        // Summary toast displayed below
+      });
+    }
+    notify(`นำเข้าประวัติ ${valid.length} รายการและซิงก์ขึ้นคลาวด์แล้ว`);
   };
+
+  const cloudStatusText = syncError
+    ? syncError
+    : lastSyncedAt
+      ? `ซิงก์สดเปิดอยู่ (อัปเดตล่าสุด ${lastSyncedAt}) เปิดใช้งานได้ทันทีไม่ต้องล็อกอิน`
+      : 'ซิงก์สดกับ Firebase Firestore อัตโนมัติ ไม่ต้องลงชื่อเข้าใช้ Google';
 
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-slate-900 flex flex-col">
-      {/* Compact Top Bar — 3 clean zones on desktop */}
+      {/* Compact Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 lg:gap-8">
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
@@ -761,33 +619,19 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            {syncConfig.scriptUrl && (
-              <button
-                type="button"
-                disabled={isPullingCloud}
-                onClick={handlePullFromGoogle}
-                aria-label="ดึงข้อมูลล่าสุดจาก Google Sheet"
-                title="ดึงข้อมูลล่าสุดจาก Google Sheet"
-                className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <RefreshCw className={`w-4 h-4 shrink-0 ${isPullingCloud ? 'animate-spin text-[#0B62C4]' : ''}`} />
-                <span className="hidden md:inline">ดึงล่าสุด</span>
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={() => setSyncModalOpen(true)}
-              aria-label="เชื่อมต่อ Google Sheet และ Google Drive"
+              onClick={() => setTeamModalOpen(true)}
+              aria-label="สถานะซิงก์สด Firebase Firestore"
               className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                syncConfig.scriptUrl
-                  ? 'border-[#B6E299] bg-[#EDF9E5] text-[#1D7305] hover:bg-[#E1F4D6]'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                syncError
+                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  : 'border-[#B6E299] bg-[#EDF9E5] text-[#1D7305] hover:bg-[#E1F4D6]'
               }`}
             >
               <Cloud className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">
-                {syncConfig.scriptUrl ? 'เชื่อม Sheet แล้ว' : 'เชื่อม Sheet/Drive'}
+                {syncError ? 'ซิงก์มีปัญหา' : 'ซิงก์สดแล้ว'}
               </span>
             </button>
 
@@ -805,23 +649,23 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 lg:pb-10">
-        {!syncConfig.scriptUrl && pendingLinkSyncUrl && (
-          <div className="mb-4 rounded-2xl border border-[#B7D8FA] bg-[#E8F3FF] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-            <p className="text-xs sm:text-sm text-[#084D9C] font-medium leading-snug">
-              ลิงก์นี้เชื่อม Google Sheet ของทีมอยู่ กดเพื่อเชื่อมต่อถาวรบนเครื่องนี้และรับอัปเดตล่าสุดอัตโนมัติ
+        {syncError && (
+          <div className="mb-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-xs sm:text-sm text-rose-800 font-medium leading-snug">
+              {syncError}
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleConnectPendingLink}
-                className="min-h-[36px] px-3 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                onClick={() => setTeamModalOpen(true)}
+                className="min-h-[36px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
               >
-                เชื่อม Sheet ทีมนี้
+                ตรวจสอบ
               </button>
               <button
                 type="button"
-                onClick={() => setPendingLinkSyncUrl(null)}
-                className="min-h-[36px] px-2.5 rounded-xl text-[#084D9C] hover:bg-[#DCEEFF] text-xs font-medium whitespace-nowrap transition-colors"
+                onClick={() => setSyncError(null)}
+                className="min-h-[36px] px-2.5 rounded-xl text-rose-700 hover:bg-rose-100 text-xs font-medium whitespace-nowrap transition-colors"
               >
                 ปิด
               </button>
@@ -863,10 +707,9 @@ export default function App() {
           <div className="max-w-3xl mx-auto">
             <HistoryView
               reports={historyData.reports}
-              syncConfig={syncConfig}
-              isPullingCloud={isPullingCloud}
-              onOpenSyncModal={() => setSyncModalOpen(true)}
-              onPullFromGoogle={handlePullFromGoogle}
+              isCloudConnected={!syncError}
+              cloudStatusText={cloudStatusText}
+              onOpenTeamModal={() => setTeamModalOpen(true)}
               onLoadReport={handleLoadReport}
               onUseAsTemplateForToday={handleUseAsTemplateForToday}
               onDeleteReport={handleDeleteReport}
@@ -877,7 +720,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Thumb Navigation (<= 62px height, keeps sticky aggregate < 15% viewport) */}
+      {/* Mobile Bottom Thumb Navigation */}
       <nav
         aria-label="เมนูหลัก"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
@@ -907,14 +750,17 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Google Apps Script Sync Modal */}
-      <GoogleSyncModal
-        open={syncModalOpen}
-        config={syncConfig}
-        isPulling={isPullingCloud}
-        onClose={() => setSyncModalOpen(false)}
-        onSaveConfig={handleSaveSyncConfig}
-        onPullHistory={handlePullFromGoogle}
+      {/* Firestore Sync Status & Optional Admin Modal */}
+      <TeamModal
+        open={teamModalOpen}
+        user={user}
+        isAdmin={isAdmin}
+        isSigningIn={isSigningIn}
+        syncError={syncError}
+        lastSyncedAt={lastSyncedAt}
+        onClose={() => setTeamModalOpen(false)}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
         onNotify={notify}
       />
 

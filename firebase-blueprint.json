@@ -1,0 +1,326 @@
+{
+  "entities": {
+    "Report": {
+      "title": "Daily Folder Presentation Report",
+      "description": "Shared daily report document for 151st Infantry Regiment folder presentation, keyed by dateIso (YYYY-MM-DD).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Report identifier matching dateIso.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dateIso": {
+          "type": "string",
+          "description": "Report date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "teamId": {
+          "type": "string",
+          "description": "Immutable team scope identifier.",
+          "enum": ["r151"]
+        },
+        "titleText": {
+          "type": "string",
+          "description": "Main infographic headline.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "commanderSectionTitle": {
+          "type": "string",
+          "description": "Commander section title.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "deputySectionTitle": {
+          "type": "string",
+          "description": "Deputy commander section title.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "commanderItems": {
+          "type": "array",
+          "description": "Bounded list (max 20) of unit folder count items for Commander section."
+        },
+        "deputyItems": {
+          "type": "array",
+          "description": "Bounded list (max 20) of unit folder count items for Deputy section."
+        },
+        "footerNote": {
+          "type": "string",
+          "description": "Footer text rendered at bottom of infographic.",
+          "maxLength": 120
+        },
+        "reporterName": {
+          "type": "string",
+          "description": "Optional duty reporter name.",
+          "maxLength": 60
+        },
+        "handoverNote": {
+          "type": "string",
+          "description": "Internal shift handover note not shown on JPG.",
+          "maxLength": 500
+        },
+        "hideZeroItems": {
+          "type": "boolean",
+          "description": "Hide units with 0 folders on exported infographic."
+        },
+        "showReporterOnImage": {
+          "type": "boolean",
+          "description": "Show reporter name on exported infographic."
+        },
+        "isCommanderApproved": {
+          "type": "boolean",
+          "description": "Whether commander approval label is active."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable UID of the user who first created this daily report.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the user who last updated this report.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedByName": {
+          "type": "string",
+          "description": "Display label of last editor (no email or phone).",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when report was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when report was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "dateIso",
+        "teamId",
+        "titleText",
+        "commanderSectionTitle",
+        "deputySectionTitle",
+        "commanderItems",
+        "deputyItems",
+        "footerNote",
+        "reporterName",
+        "handoverNote",
+        "hideZeroItems",
+        "showReporterOnImage",
+        "isCommanderApproved",
+        "ownerId",
+        "updatedBy",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeamMember": {
+      "title": "Team Member Record (Non-PII)",
+      "description": "Membership record controlling access to R.151 shared reports without exposing emails or phone numbers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "description": "Team scope identifier.",
+          "enum": ["r151"]
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Non-PII display name or duty label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether membership is currently active."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "Admin UID who approved or updated membership.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when membership was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when membership was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "teamId",
+        "displayName",
+        "active",
+        "approvedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateContactInfo": {
+      "title": "Private Contact Info (PII Isolated)",
+      "description": "Split private document holding Google email address, accessible only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "Team Join Request (Non-PII)",
+      "description": "Access request submitted by a signed-in user waiting for admin approval.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Requester Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teamId": {
+          "type": "string",
+          "description": "Team scope identifier.",
+          "enum": ["r151"]
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Requester display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional duty unit/rank note for admin identification.",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "description": "Current approval workflow status.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Admin UID who reviewed the request.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when requested."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "teamId",
+        "displayName",
+        "note",
+        "status",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Server-managed administrator grant document (client write forbidden).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when granted."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Daily folder presentation reports keyed by dateIso (YYYY-MM-DD), scoped to teamId 'r151'."
+    },
+    "/teamMembers/{memberUid}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Active or revoked team membership records (no PII)."
+    },
+    "/teamMembers/{memberUid}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateContactInfo" },
+      "description": "PII-isolated private email record (docId = 'info'), owner or admin only."
+    },
+    "/joinRequests/{requestUid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending, approved, or rejected requests to join the R.151 team (no PII)."
+    },
+    "/joinRequests/{requestUid}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateContactInfo" },
+      "description": "PII-isolated requester email record (docId = 'info'), owner or admin only."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Additional admin markers. Read-only to self/admin; client writes denied."
+    }
+  }
+}

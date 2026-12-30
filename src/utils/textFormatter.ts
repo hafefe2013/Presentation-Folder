@@ -63,7 +63,7 @@ export function formatHandoverMessage(
     lines.push(
       '',
       options?.isLiveSync
-        ? 'กดลิงก์นี้เพื่อเปิดและรับอัปเดตล่าสุดอัตโนมัติ (เชื่อม Google Sheet):'
+        ? 'กดลิงก์นี้เพื่อเปิดและรับอัปเดตล่าสุดแบบเรียลไทม์:'
         : 'กดลิงก์นี้เพื่อดึงข้อมูลไปกรอกต่อในมือถือ:',
       handoverUrl,
     );

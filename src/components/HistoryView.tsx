@@ -6,11 +6,9 @@ import {
   Cloud,
   Copy,
   Download,
-  ExternalLink,
   FileSpreadsheet,
   FolderOpen,
   Link2,
-  RefreshCw,
   Search,
   Settings2,
   Trash2,
@@ -32,27 +30,23 @@ import {
 } from '../utils/storage';
 import { formatHandoverMessage } from '../utils/textFormatter';
 
-import { CloudSyncConfig } from '../utils/cloudSync';
-
 interface HistoryViewProps {
   reports: ReportDraft[];
-  syncConfig: CloudSyncConfig;
-  isPullingCloud: boolean;
-  onOpenSyncModal: () => void;
-  onPullFromGoogle: () => void;
+  isCloudConnected: boolean;
+  cloudStatusText: string;
+  onOpenTeamModal: () => void;
   onLoadReport: (report: ReportDraft, goToPreview?: boolean) => void;
   onUseAsTemplateForToday: (report: ReportDraft) => void;
-  onDeleteReport: (id: string) => void;
+  onDeleteReport: (report: ReportDraft) => void;
   onImportReports: (incoming: ReportDraft[]) => void;
   onNotify: (message: string) => void;
 }
 
 export function HistoryView({
   reports,
-  syncConfig,
-  isPullingCloud,
-  onOpenSyncModal,
-  onPullFromGoogle,
+  isCloudConnected,
+  cloudStatusText,
+  onOpenTeamModal,
   onLoadReport,
   onUseAsTemplateForToday,
   onDeleteReport,
@@ -91,9 +85,8 @@ export function HistoryView({
   const avgFolders = totalDays > 0 ? Math.round((totalFoldersSum / totalDays) * 10) / 10 : 0;
 
   const handleCopyHandover = async (report: ReportDraft) => {
-    const isLiveSync = Boolean(syncConfig.scriptUrl);
-    const url = buildHandoverUrl(report, syncConfig.scriptUrl);
-    const msg = formatHandoverMessage(report, url, { isLiveSync });
+    const url = buildHandoverUrl(report);
+    const msg = formatHandoverMessage(report, url, { isLiveSync: isCloudConnected });
     try {
       await navigator.clipboard.writeText(msg);
       setCopiedId(report.id);
@@ -196,7 +189,7 @@ export function HistoryView({
         >
           <span className="flex items-center gap-2 min-w-0">
             <Settings2 className="w-4 h-4 text-slate-500 shrink-0" />
-            <span className="truncate">ซิงก์ Google Sheet / สำรองและส่งต่อประวัติ</span>
+            <span className="truncate">ซิงก์ทีม Firestore / สำรองและส่งต่อประวัติ</span>
           </span>
           <span className="flex items-center gap-1 text-xs font-medium text-[#0B62C4] whitespace-nowrap shrink-0">
             {showTools ? 'ซ่อน' : 'แสดง'}
@@ -206,51 +199,25 @@ export function HistoryView({
 
         {showTools && (
           <>
-            {/* Google Sheet & Drive Sync Card */}
+            {/* Firestore Team Sync Card */}
             <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="text-base font-display font-semibold text-slate-900 flex items-center gap-2">
-                    <Cloud className="w-4 h-4 text-[#0B62C4] shrink-0" />
-                    เชื่อม Google Sheet & Google Drive
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                    {syncConfig.scriptUrl
-                      ? 'เชื่อมต่อผ่าน Apps Script แล้ว สามารถดึงประวัติล่าสุดจากเวรอื่นหรือส่งออกขึ้น Drive ได้ทันที'
-                      : 'เชื่อมต่อด้วย Apps Script Web App บนบัญชีเจ้าของไฟล์ เพื่อให้เวรทุกคนดึงประวัติและเก็บ JPG ร่วมกันได้'}
-                  </p>
-                </div>
-                {syncConfig.spreadsheetUrl && (
-                  <a
-                    href={syncConfig.spreadsheetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-[#0B62C4] hover:bg-[#E8F3FF] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    เปิด Sheet
-                  </a>
-                )}
+              <div className="min-w-0">
+                <h2 className="text-base font-display font-semibold text-slate-900 flex items-center gap-2">
+                  <Cloud className="w-4 h-4 text-[#0B62C4] shrink-0" />
+                  ซิงก์ข้อมูลทีมแบบเรียลไทม์ (Firebase Firestore)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  {cloudStatusText}
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {syncConfig.scriptUrl && (
-                  <button
-                    type="button"
-                    disabled={isPullingCloud}
-                    onClick={onPullFromGoogle}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] disabled:opacity-60 text-white text-sm font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
-                    {isPullingCloud ? 'กำลังดึงประวัติ...' : 'ดึงประวัติจาก Google Sheet'}
-                  </button>
-                )}
                 <button
                   type="button"
-                  onClick={onOpenSyncModal}
-                  className="min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap transition-colors"
+                  onClick={onOpenTeamModal}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] text-white text-sm font-medium whitespace-nowrap transition-colors"
                 >
-                  {syncConfig.scriptUrl ? 'ตั้งค่า / ดูโค้ด Apps Script' : 'ตั้งค่าเชื่อมต่อ Sheet & Drive'}
+                  {isCloudConnected ? 'ดูสถานะการซิงก์สด' : 'ตรวจสอบการเชื่อมต่อ'}
                 </button>
               </div>
             </section>
@@ -259,10 +226,10 @@ export function HistoryView({
             <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
               <div>
                 <h2 className="text-base font-display font-semibold text-slate-900">
-                  ส่งต่อประวัติให้เวรวันถัดไป
+                  ส่งออกไฟล์สำรองและส่งต่อประวัติ
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                  ข้อมูลจะถูกเก็บไว้ในเครื่องนี้ สามารถส่งไฟล์สำรองหรือคัดลอกลิงก์ส่งต่อในกลุ่มไลน์ให้คนเข้าเวรถัดไปเปิดใช้งานต่อได้ทันที
+                  สามารถส่งไฟล์สำรอง JSON, เปิดใน Excel (CSV) หรือวางลิงก์ส่งต่อเวรเก่าเพื่อนำเข้ามาเก็บในฐานข้อมูลทีมได้
                 </p>
               </div>
 
@@ -458,7 +425,7 @@ export function HistoryView({
                         <button
                           type="button"
                           onClick={() => {
-                            onDeleteReport(report.id);
+                            onDeleteReport(report);
                             setConfirmDeleteId(null);
                           }}
                           className="min-h-[40px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold whitespace-nowrap"
