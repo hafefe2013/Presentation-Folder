@@ -130,7 +130,7 @@ export function mergeReports(existing: ReportDraft[], incoming: ReportDraft[]): 
       addedCount += 1;
     } else if (
       (curr.isReferenceSample && !inc.isReferenceSample) ||
-      parseTimestampMs(inc.updatedAt) >= parseTimestampMs(curr.updatedAt)
+      parseTimestampMs(inc.updatedAt) > parseTimestampMs(curr.updatedAt)
     ) {
       map.set(inc.dateIso, inc);
       updatedCount += 1;

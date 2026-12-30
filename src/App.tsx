@@ -135,6 +135,8 @@ export default function App() {
   const localSaveTimerRef = useRef<number | null>(null);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const isPushingCloudRef = useRef(false);
+  const isPullInFlightRef = useRef(false);
+  const lastLocalEditAtRef = useRef(0);
   const queuedCloudReportRef = useRef<ReportDraft | null>(null);
 
   const clearAutoTimers = useCallback(() => {
@@ -210,6 +212,7 @@ export default function App() {
   const commitReportToHistoryAndCloud = useCallback(
     (nextDraft: ReportDraft, options?: { successMessage?: string }) => {
       clearAutoTimers();
+      lastLocalEditAtRef.current = Date.now();
       const record: ReportDraft = {
         ...nextDraft,
         updatedAt: new Date().toISOString(),
@@ -237,6 +240,7 @@ export default function App() {
 
   const handleUserEditDraft = useCallback(
     (nextDraft: ReportDraft) => {
+      lastLocalEditAtRef.current = Date.now();
       const record: ReportDraft = {
         ...nextDraft,
         updatedAt: new Date().toISOString(),
@@ -302,6 +306,10 @@ export default function App() {
         return;
       }
 
+      if (options?.silent && isPullInFlightRef.current) {
+        return;
+      }
+
       const fetchCfg: CloudSyncConfig = options?.overrideUrl && options.overrideUrl !== cfg.scriptUrl
         ? { scriptUrl: effectiveUrl, passcode: '', autoSyncOnSave: true, spreadsheetUrl: '' }
         : cfg;
@@ -309,6 +317,7 @@ export default function App() {
       if (!options?.silent) {
         setIsPullingCloud(true);
       }
+      isPullInFlightRef.current = true;
       lastAutoPullAtRef.current = Date.now();
 
       try {
@@ -346,11 +355,29 @@ export default function App() {
           for (const r of res.reports) {
             if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
           }
+          const reportersChanged =
+            reporters.length !== prev.recentReporters.length ||
+            reporters.some((name, idx) => name !== prev.recentReporters[idx]);
+
           if (!options?.silent) {
             notify(`ดึงประวัติจาก Google Sheet แล้ว (เพิ่ม ${addedCount} · อัปเดต ${updatedCount})`);
           }
+          if (addedCount === 0 && updatedCount === 0 && !reportersChanged) {
+            return prev;
+          }
           return { reports: merged, recentReporters: reporters };
         });
+
+        const isUserActivelyEditing =
+          options?.silent &&
+          !options?.forceReplaceDraft &&
+          (isPushingCloudRef.current ||
+            cloudSyncTimerRef.current !== null ||
+            Date.now() - lastLocalEditAtRef.current < 4000);
+
+        if (isUserActivelyEditing) {
+          return;
+        }
 
         const current = draftRef.current;
         const targetDate = options?.targetDateIso || current.dateIso;
@@ -376,6 +403,7 @@ export default function App() {
           }
         }
       } finally {
+        isPullInFlightRef.current = false;
         if (!options?.silent) {
           setIsPullingCloud(false);
         }
@@ -452,14 +480,14 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [notify, pullLatestFromGoogle]);
 
-  // Silently check for newer Google Sheet updates when returning to this tab
+  // Auto-refresh silently every 15 seconds while visible & connected to Google Sheet
   useEffect(() => {
-    const onVisibility = () => {
+    const activeUrl = syncConfig.scriptUrl || pendingLinkSyncUrl;
+    if (!activeUrl) return;
+
+    const tick = () => {
       if (document.visibilityState !== 'visible') return;
       const cfg = syncConfigRef.current;
-      const urlToCheck = cfg.scriptUrl || pendingLinkSyncUrl;
-      if (!urlToCheck) return;
-      if (Date.now() - lastAutoPullAtRef.current < 8000) return;
       void pullLatestFromGoogle({
         silent: true,
         overrideUrl: cfg.scriptUrl ? undefined : pendingLinkSyncUrl || undefined,
@@ -467,9 +495,20 @@ export default function App() {
         notifyOnDraftUpdate: true,
       });
     };
+
+    const intervalId = window.setInterval(tick, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastAutoPullAtRef.current < 1000) return;
+      tick();
+    };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [pendingLinkSyncUrl, pullLatestFromGoogle]);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [syncConfig.scriptUrl, pendingLinkSyncUrl, pullLatestFromGoogle]);
 
   const handleConnectPendingLink = useCallback(() => {
     if (!pendingLinkSyncUrl) return;
