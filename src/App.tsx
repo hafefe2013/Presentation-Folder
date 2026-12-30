@@ -769,8 +769,6 @@ export default function App() {
             <div className={`${activeTab === 'preview' ? 'hidden lg:block' : 'block'} lg:col-span-7`}>
               <ReportEditor
                 draft={draft}
-                recentReporters={historyData.recentReporters}
-                latestSavedReport={latestSavedReport}
                 lastTransferCount={transferUndo?.transferredCount ?? null}
                 onChangeDraft={handleUserEditDraft}
                 onCommitDraft={(nextDraft, msg) =>
@@ -779,7 +777,6 @@ export default function App() {
                 onClearCounts={handleClearCounts}
                 onForwardDeputyToCommander={handleForwardDeputyToCommander}
                 onUndoForward={handleUndoForward}
-                onLoadLatestTemplate={handleLoadLatestTemplate}
                 onOpenPreviewMobile={() => setActiveTab('preview')}
               />
             </div>

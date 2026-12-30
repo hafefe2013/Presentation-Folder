@@ -164,16 +164,22 @@ export function InfographicPreview({
         </div>
 
         {/* Quick one-tap toggle to hide 0-count units for cleaner LINE graphics */}
-        <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+        <label className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
           <span className="text-xs sm:text-sm font-medium text-slate-700">
             ซ่อนฝ่ายที่เป็น 0 แฟ้ม (ช่วยให้ภาพกระชับขึ้น)
           </span>
-          <input
-            type="checkbox"
-            checked={draft.hideZeroItems}
-            onChange={(e) => onChangeDraft({ ...draft, hideZeroItems: e.target.checked })}
-            className="w-5 h-5 accent-[#0B62C4] rounded shrink-0"
-          />
+          <span className="relative inline-flex items-center shrink-0">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={draft.hideZeroItems}
+              checked={draft.hideZeroItems}
+              onChange={(e) => onChangeDraft({ ...draft, hideZeroItems: e.target.checked })}
+              className="sr-only peer"
+            />
+            <span className="w-11 h-6 rounded-full bg-slate-300 transition-colors duration-200 peer-checked:bg-[#0B62C4] peer-focus-visible:ring-2 peer-focus-visible:ring-[#0B62C4]/40 peer-focus-visible:ring-offset-2" />
+            <span className="pointer-events-none absolute left-0.5 top-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-5" />
+          </span>
         </label>
 
         {/* Export actions */}
