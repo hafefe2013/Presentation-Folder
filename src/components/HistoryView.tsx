@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
   Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FolderOpen,
   Link2,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -26,8 +29,14 @@ import {
 } from '../utils/storage';
 import { formatHandoverMessage } from '../utils/textFormatter';
 
+import { CloudSyncConfig } from '../utils/cloudSync';
+
 interface HistoryViewProps {
   reports: ReportDraft[];
+  syncConfig: CloudSyncConfig;
+  isPullingCloud: boolean;
+  onOpenSyncModal: () => void;
+  onPullFromGoogle: () => void;
   onLoadReport: (report: ReportDraft, goToPreview?: boolean) => void;
   onUseAsTemplateForToday: (report: ReportDraft) => void;
   onDeleteReport: (id: string) => void;
@@ -37,6 +46,10 @@ interface HistoryViewProps {
 
 export function HistoryView({
   reports,
+  syncConfig,
+  isPullingCloud,
+  onOpenSyncModal,
+  onPullFromGoogle,
   onLoadReport,
   onUseAsTemplateForToday,
   onDeleteReport,
@@ -167,6 +180,55 @@ export function HistoryView({
           </div>
         </div>
       </div>
+
+      {/* Google Sheet & Drive Sync Card */}
+      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-display font-semibold text-slate-900 flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-[#0B62C4] shrink-0" />
+              เชื่อม Google Sheet & Google Drive
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              {syncConfig.scriptUrl
+                ? 'เชื่อมต่อผ่าน Apps Script แล้ว สามารถดึงประวัติล่าสุดจากเวรอื่นหรือส่งออกขึ้น Drive ได้ทันที'
+                : 'เชื่อมต่อด้วย Apps Script Web App บนบัญชีเจ้าของไฟล์ เพื่อให้เวรทุกคนดึงประวัติและเก็บ JPG ร่วมกันได้'}
+            </p>
+          </div>
+          {syncConfig.spreadsheetUrl && (
+            <a
+              href={syncConfig.spreadsheetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-[#0B62C4] hover:bg-[#E8F3FF] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              เปิด Sheet
+            </a>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {syncConfig.scriptUrl && (
+            <button
+              type="button"
+              disabled={isPullingCloud}
+              onClick={onPullFromGoogle}
+              className="min-h-[42px] px-4 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] disabled:opacity-60 text-white text-sm font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${isPullingCloud ? 'animate-spin' : ''}`} />
+              {isPullingCloud ? 'กำลังดึงประวัติ...' : 'ดึงประวัติจาก Google Sheet'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            className="min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-medium whitespace-nowrap transition-colors"
+          >
+            {syncConfig.scriptUrl ? 'ตั้งค่า / ดูโค้ด Apps Script' : 'ตั้งค่าเชื่อมต่อ Sheet & Drive'}
+          </button>
+        </div>
+      </section>
 
       {/* Shift Handover & Backup Controls */}
       <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">

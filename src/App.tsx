@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardEdit, History, Image as ImageIcon, PlusCircle } from 'lucide-react';
+import { ClipboardEdit, Cloud, History, Image as ImageIcon, PlusCircle } from 'lucide-react';
 import {
   ReportDraft,
   UnitFolderItem,
@@ -26,6 +26,14 @@ import {
 import { ReportEditor } from './components/ReportEditor';
 import { InfographicPreview } from './components/InfographicPreview';
 import { HistoryView } from './components/HistoryView';
+import { GoogleSyncModal } from './components/GoogleSyncModal';
+import {
+  CloudSyncConfig,
+  fetchReportsFromGoogle,
+  loadCloudSyncConfig,
+  pushReportToGoogle,
+  saveCloudSyncConfig,
+} from './utils/cloudSync';
 
 type ActiveTab = 'edit' | 'preview' | 'history';
 
@@ -48,6 +56,9 @@ export default function App() {
     deputyItems: UnitFolderItem[];
     transferredCount: number;
   } | null>(null);
+  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(() => loadCloudSyncConfig());
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [isPullingCloud, setIsPullingCloud] = useState(false);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -115,7 +126,63 @@ export default function App() {
 
     setDraft(record);
     notify(`บันทึกประวัติวันที่ ${formatThaiDateCompact(record.dateIso)} เรียบร้อย`);
-  }, [draft, notify]);
+
+    // Auto-sync row to Google Sheet if configured
+    if (syncConfig.scriptUrl && syncConfig.autoSyncOnSave) {
+      pushReportToGoogle(syncConfig, record).then((res) => {
+        if (res.ok) {
+          if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
+            const updated = { ...syncConfig, spreadsheetUrl: res.spreadsheetUrl };
+            setSyncConfig(updated);
+            saveCloudSyncConfig(updated);
+          }
+          notify(`บันทึกและซิงก์วันที่ ${formatThaiDateCompact(record.dateIso)} ขึ้น Google Sheet แล้ว`);
+        } else {
+          notify(`บันทึกในเครื่องแล้ว (แต่ซิงก์ Google Sheet ไม่สำเร็จ: ${res.error || 'ตรวจสอบการเชื่อมต่อ'})`);
+        }
+      });
+    }
+  }, [draft, notify, syncConfig]);
+
+  const handleSaveSyncConfig = useCallback((next: CloudSyncConfig) => {
+    setSyncConfig(next);
+    saveCloudSyncConfig(next);
+  }, []);
+
+  const handlePullFromGoogle = useCallback(async () => {
+    if (!syncConfig.scriptUrl) {
+      setSyncModalOpen(true);
+      return;
+    }
+    setIsPullingCloud(true);
+    try {
+      const res = await fetchReportsFromGoogle(syncConfig);
+      if (!res.ok) {
+        notify(res.error || 'ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ');
+        return;
+      }
+      if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
+        const updated = { ...syncConfig, spreadsheetUrl: res.spreadsheetUrl };
+        setSyncConfig(updated);
+        saveCloudSyncConfig(updated);
+      }
+      if (res.reports.length === 0) {
+        notify('เชื่อมต่อได้แล้ว แต่ยังไม่มีประวัติใน Google Sheet');
+        return;
+      }
+      setHistoryData((prev) => {
+        const { merged, addedCount, updatedCount } = mergeReports(prev.reports, res.reports);
+        let reporters = prev.recentReporters;
+        for (const r of res.reports) {
+          if (r.reporterName) reporters = upsertReporterName(reporters, r.reporterName);
+        }
+        notify(`ดึงประวัติจาก Google Sheet แล้ว (เพิ่ม ${addedCount} · อัปเดต ${updatedCount})`);
+        return { reports: merged, recentReporters: reporters };
+      });
+    } finally {
+      setIsPullingCloud(false);
+    }
+  }, [syncConfig, notify]);
 
   const handleNewTodayReport = () => {
     const today = getTodayIso();
@@ -292,14 +359,32 @@ export default function App() {
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={handleNewTodayReport}
-            className="min-h-[38px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
-          >
-            <PlusCircle className="w-4 h-4 shrink-0" />
-            <span>เริ่มวันใหม่</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSyncModalOpen(true)}
+              aria-label="เชื่อมต่อ Google Sheet และ Google Drive"
+              className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                syncConfig.scriptUrl
+                  ? 'border-[#B6E299] bg-[#EDF9E5] text-[#1D7305] hover:bg-[#E1F4D6]'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Cloud className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">
+                {syncConfig.scriptUrl ? 'เชื่อม Sheet แล้ว' : 'เชื่อม Sheet/Drive'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNewTodayReport}
+              className="min-h-[38px] px-3 sm:px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all"
+            >
+              <PlusCircle className="w-4 h-4 shrink-0" />
+              <span>เริ่มวันใหม่</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -331,6 +416,11 @@ export default function App() {
               <InfographicPreview
                 draft={draft}
                 hasExistingForDate={hasExistingForDate}
+                syncConfig={syncConfig}
+                onOpenSyncModal={() => setSyncModalOpen(true)}
+                onUpdateSpreadsheetUrl={(spreadsheetUrl) =>
+                  handleSaveSyncConfig({ ...syncConfig, spreadsheetUrl })
+                }
                 onChangeDraft={setDraft}
                 onSaveReport={handleSaveReport}
                 onNotify={notify}
@@ -343,6 +433,10 @@ export default function App() {
           <div className="max-w-3xl mx-auto">
             <HistoryView
               reports={historyData.reports}
+              syncConfig={syncConfig}
+              isPullingCloud={isPullingCloud}
+              onOpenSyncModal={() => setSyncModalOpen(true)}
+              onPullFromGoogle={handlePullFromGoogle}
               onLoadReport={handleLoadReport}
               onUseAsTemplateForToday={handleUseAsTemplateForToday}
               onDeleteReport={handleDeleteReport}
@@ -382,6 +476,17 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Google Apps Script Sync Modal */}
+      <GoogleSyncModal
+        open={syncModalOpen}
+        config={syncConfig}
+        isPulling={isPullingCloud}
+        onClose={() => setSyncModalOpen(false)}
+        onSaveConfig={handleSaveSyncConfig}
+        onPullHistory={handlePullFromGoogle}
+        onNotify={notify}
+      />
 
       {/* Toast Notification */}
       {toast && (

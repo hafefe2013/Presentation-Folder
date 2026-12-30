@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, Save, Share2, Link2 } from 'lucide-react';
+import { Check, CloudUpload, Copy, Download, ExternalLink, Link2, Save, Share2 } from 'lucide-react';
 import { ReportDraft, formatFileDateSlug } from '../types/report';
 import {
   CANVAS_HEIGHT,
@@ -9,10 +9,14 @@ import {
 } from '../utils/infographicCanvas';
 import { formatHandoverMessage, formatLineReportMessage } from '../utils/textFormatter';
 import { encodeHandoverToken, triggerFileDownload } from '../utils/storage';
+import { CloudSyncConfig, pushReportToGoogle } from '../utils/cloudSync';
 
 interface InfographicPreviewProps {
   draft: ReportDraft;
   hasExistingForDate: boolean;
+  syncConfig: CloudSyncConfig;
+  onOpenSyncModal: () => void;
+  onUpdateSpreadsheetUrl: (url: string) => void;
   onChangeDraft: (next: ReportDraft) => void;
   onSaveReport: () => void;
   onNotify: (message: string) => void;
@@ -21,6 +25,9 @@ interface InfographicPreviewProps {
 export function InfographicPreview({
   draft,
   hasExistingForDate,
+  syncConfig,
+  onOpenSyncModal,
+  onUpdateSpreadsheetUrl,
   onChangeDraft,
   onSaveReport,
   onNotify,
@@ -30,6 +37,8 @@ export function InfographicPreview({
   const [canvasDims, setCanvasDims] = useState({ width: CANVAS_WIDTH, height: CANVAS_HEIGHT });
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isUploadingCloud, setIsUploadingCloud] = useState(false);
+  const [lastDriveUrl, setLastDriveUrl] = useState('');
   const [copiedLine, setCopiedLine] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [supportsFileShare, setSupportsFileShare] = useState(false);
@@ -151,6 +160,39 @@ export function InfographicPreview({
     }
   };
 
+  const handleUploadToGoogle = async () => {
+    if (!syncConfig.scriptUrl) {
+      onOpenSyncModal();
+      return;
+    }
+    setIsUploadingCloud(true);
+    setLastDriveUrl('');
+    try {
+      const blob = await ensureFreshCanvasBlob();
+      if (!blob) {
+        onNotify('ไม่สามารถสร้างภาพ JPG ได้');
+        return;
+      }
+      const res = await pushReportToGoogle(syncConfig, draft, {
+        jpegBlob: blob,
+        filename: getFilename(),
+      });
+      if (!res.ok) {
+        onNotify(res.error || 'อัปโหลดขึ้น Google Drive/Sheet ไม่สำเร็จ');
+        return;
+      }
+      if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
+        onUpdateSpreadsheetUrl(res.spreadsheetUrl);
+      }
+      if (res.fileUrl) {
+        setLastDriveUrl(res.fileUrl);
+      }
+      onNotify('บันทึกข้อมูลลง Google Sheet และอัปโหลดภาพ JPG เข้า Drive เรียบร้อย');
+    } finally {
+      setIsUploadingCloud(false);
+    }
+  };
+
   return (
     <div className="space-y-4 pb-6">
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3.5">
@@ -255,6 +297,32 @@ export function InfographicPreview({
               {copiedLine ? 'คัดลอกแล้ว' : 'คัดลอกข้อความ'}
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={isUploadingCloud}
+            onClick={handleUploadToGoogle}
+            className="w-full min-h-[44px] px-3 rounded-xl border border-[#B6E299] bg-[#EDF9E5] hover:bg-[#E1F4D6] disabled:opacity-60 active:scale-[0.98] text-[#1D7305] text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+          >
+            <CloudUpload className="w-4 h-4 shrink-0" />
+            {isUploadingCloud
+              ? 'กำลังส่งข้อมูล & อัปโหลด JPG...'
+              : syncConfig.scriptUrl
+                ? 'บันทึกลง Sheet & อัปโหลด JPG ขึ้น Drive'
+                : 'เชื่อม Google Sheet & Drive เพื่ออัปโหลด'}
+          </button>
+
+          {lastDriveUrl && (
+            <a
+              href={lastDriveUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1.5 text-xs font-medium text-[#0B62C4] hover:underline py-0.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              เปิดดูไฟล์ JPG ที่อัปโหลดใน Google Drive
+            </a>
+          )}
 
           <button
             type="button"
