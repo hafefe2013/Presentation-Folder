@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CloudUpload, Copy, Download, ExternalLink, Link2, Share2 } from 'lucide-react';
+import { Download, Share2 } from 'lucide-react';
 import { ReportDraft, formatFileDateSlug } from '../types/report';
 import {
   CANVAS_HEIGHT,
@@ -7,27 +7,18 @@ import {
   canvasToJpegBlob,
   renderReportToCanvas,
 } from '../utils/infographicCanvas';
-import { formatHandoverMessage, formatLineReportMessage } from '../utils/textFormatter';
-import { buildHandoverUrl, triggerFileDownload } from '../utils/storage';
-import { CloudSyncConfig, pushReportToGoogle } from '../utils/cloudSync';
+import { formatLineReportMessage } from '../utils/textFormatter';
+import { triggerFileDownload } from '../utils/storage';
 
 interface InfographicPreviewProps {
   draft: ReportDraft;
-  syncConfig: CloudSyncConfig;
-  onOpenSyncModal: () => void;
-  onUpdateSpreadsheetUrl: (url: string) => void;
   onChangeDraft: (next: ReportDraft) => void;
-  onSyncReportSilent: (report: ReportDraft) => void;
   onNotify: (message: string) => void;
 }
 
 export function InfographicPreview({
   draft,
-  syncConfig,
-  onOpenSyncModal,
-  onUpdateSpreadsheetUrl,
   onChangeDraft,
-  onSyncReportSilent,
   onNotify,
 }: InfographicPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -35,10 +26,6 @@ export function InfographicPreview({
   const [canvasDims, setCanvasDims] = useState({ width: CANVAS_WIDTH, height: CANVAS_HEIGHT });
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [isUploadingCloud, setIsUploadingCloud] = useState(false);
-  const [lastDriveUrl, setLastDriveUrl] = useState('');
-  const [copiedLine, setCopiedLine] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [supportsFileShare, setSupportsFileShare] = useState(false);
 
   useEffect(() => {
@@ -132,72 +119,6 @@ export function InfographicPreview({
     }
   };
 
-  const handleCopyLineText = async () => {
-    const text = formatLineReportMessage(draft);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedLine(true);
-      onNotify('คัดลอกข้อความสำหรับวางในกลุ่มไลน์แล้ว');
-      window.setTimeout(() => setCopiedLine(false), 2000);
-    } catch {
-      onNotify('ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาคัดลอกข้อความด้วยตนเอง');
-    }
-  };
-
-  const handleCopyHandoverLink = async () => {
-    const isLiveSync = Boolean(syncConfig.scriptUrl);
-    if (isLiveSync) {
-      onSyncReportSilent({ ...draft, updatedAt: draft.updatedAt || new Date().toISOString() });
-    }
-    const url = buildHandoverUrl(draft, syncConfig.scriptUrl);
-    const msg = formatHandoverMessage(draft, url, { isLiveSync });
-    try {
-      await navigator.clipboard.writeText(msg);
-      setCopiedLink(true);
-      onNotify(
-        isLiveSync
-          ? 'คัดลอกลิงก์อัปเดตสดแล้ว (เชื่อม Google Sheet ให้อีกเครื่องเห็นเวอร์ชันล่าสุด)'
-          : 'คัดลอกข้อความพร้อมลิงก์ส่งต่อเวรแล้ว นำไปวางในไลน์ได้เลย',
-      );
-      window.setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      onNotify('ไม่สามารถคัดลอกลิงก์ได้');
-    }
-  };
-
-  const handleUploadToGoogle = async () => {
-    if (!syncConfig.scriptUrl) {
-      onOpenSyncModal();
-      return;
-    }
-    setIsUploadingCloud(true);
-    setLastDriveUrl('');
-    try {
-      const blob = await ensureFreshCanvasBlob();
-      if (!blob) {
-        onNotify('ไม่สามารถสร้างภาพ JPG ได้');
-        return;
-      }
-      const res = await pushReportToGoogle(syncConfig, draft, {
-        jpegBlob: blob,
-        filename: getFilename(),
-      });
-      if (!res.ok) {
-        onNotify(res.error || 'อัปโหลดขึ้น Google Drive/Sheet ไม่สำเร็จ');
-        return;
-      }
-      if (res.spreadsheetUrl && res.spreadsheetUrl !== syncConfig.spreadsheetUrl) {
-        onUpdateSpreadsheetUrl(res.spreadsheetUrl);
-      }
-      if (res.fileUrl) {
-        setLastDriveUrl(res.fileUrl);
-      }
-      onNotify('บันทึกข้อมูลลง Google Sheet และอัปโหลดภาพ JPG เข้า Drive เรียบร้อย');
-    } finally {
-      setIsUploadingCloud(false);
-    }
-  };
-
   return (
     <div className="space-y-4 pb-6">
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3.5">
@@ -267,75 +188,17 @@ export function InfographicPreview({
             {isExporting ? 'กำลังเตรียมไฟล์ JPG...' : 'ดาวน์โหลดไฟล์ JPG'}
           </button>
 
-          <div className={supportsFileShare ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
-            {supportsFileShare && (
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={handleShareImage}
-                className="min-h-[44px] px-3 rounded-xl bg-[#2B8A16] hover:bg-[#237012] active:scale-[0.98] text-white text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-all"
-              >
-                <Share2 className="w-4 h-4" />
-                แชร์เข้ากลุ่มไลน์
-              </button>
-            )}
-
+          {supportsFileShare && (
             <button
               type="button"
-              onClick={handleCopyLineText}
-              className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:scale-[0.98] text-slate-800 text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-all"
+              disabled={isExporting}
+              onClick={handleShareImage}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#2B8A16] hover:bg-[#237012] active:scale-[0.98] text-white text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-all"
             >
-              {copiedLine ? (
-                <Check className="w-4 h-4 text-[#2B8A16]" />
-              ) : (
-                <Copy className="w-4 h-4 text-slate-500" />
-              )}
-              {copiedLine ? 'คัดลอกแล้ว' : 'คัดลอกข้อความ'}
+              <Share2 className="w-4 h-4" />
+              แชร์เข้ากลุ่มไลน์
             </button>
-          </div>
-
-          <button
-            type="button"
-            disabled={isUploadingCloud}
-            onClick={handleUploadToGoogle}
-            className="w-full min-h-[44px] px-3 rounded-xl border border-[#B6E299] bg-[#EDF9E5] hover:bg-[#E1F4D6] disabled:opacity-60 active:scale-[0.98] text-[#1D7305] text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
-          >
-            <CloudUpload className="w-4 h-4 shrink-0" />
-            {isUploadingCloud
-              ? 'กำลังส่งข้อมูล & อัปโหลด JPG...'
-              : syncConfig.scriptUrl
-                ? 'บันทึกลง Sheet & อัปโหลด JPG ขึ้น Drive'
-                : 'เชื่อม Google Sheet & Drive เพื่ออัปโหลด'}
-          </button>
-
-          {lastDriveUrl && (
-            <a
-              href={lastDriveUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-center gap-1.5 text-xs font-medium text-[#0B62C4] hover:underline py-0.5"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              เปิดดูไฟล์ JPG ที่อัปโหลดใน Google Drive
-            </a>
           )}
-
-          <button
-            type="button"
-            onClick={handleCopyHandoverLink}
-            className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 active:scale-[0.98] text-slate-700 text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-all"
-          >
-            {copiedLink ? (
-              <Check className="w-4 h-4 text-[#2B8A16]" />
-            ) : (
-              <Link2 className="w-4 h-4 text-slate-500" />
-            )}
-            {copiedLink
-              ? 'คัดลอกลิงก์ส่งต่อเวรแล้ว'
-              : syncConfig.scriptUrl
-                ? 'คัดลอกลิงก์ส่งต่อเวร (อัปเดตสดผ่าน Sheet)'
-                : 'คัดลอกลิงก์ส่งต่อเวรให้เครื่องอื่น'}
-          </button>
         </div>
       </div>
     </div>

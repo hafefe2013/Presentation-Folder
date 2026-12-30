@@ -270,17 +270,6 @@ export default function App() {
     [flushCloudPush, upsertLocalHistory],
   );
 
-  const handleSyncReportSilent = useCallback(
-    (reportToPush: ReportDraft) => {
-      const cfg = syncConfigRef.current;
-      if (!cfg.scriptUrl) return;
-      clearAutoTimers();
-      upsertLocalHistory(reportToPush);
-      void flushCloudPush(reportToPush);
-    },
-    [clearAutoTimers, flushCloudPush, upsertLocalHistory],
-  );
-
   const handleSaveSyncConfig = useCallback((next: CloudSyncConfig) => {
     setSyncConfig(next);
     saveCloudSyncConfig(next);
@@ -800,13 +789,7 @@ export default function App() {
             >
               <InfographicPreview
                 draft={draft}
-                syncConfig={syncConfig}
-                onOpenSyncModal={() => setSyncModalOpen(true)}
-                onUpdateSpreadsheetUrl={(spreadsheetUrl) =>
-                  handleSaveSyncConfig({ ...syncConfig, spreadsheetUrl })
-                }
                 onChangeDraft={handleUserEditDraft}
-                onSyncReportSilent={handleSyncReportSilent}
                 onNotify={notify}
               />
             </div>
