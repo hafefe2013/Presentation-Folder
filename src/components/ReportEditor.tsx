@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowUp,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -24,6 +25,7 @@ import {
   shiftIsoDate,
 } from '../types/report';
 import {
+  APPROVED_FOOTER_NOTE,
   DEFAULT_COMMANDER_TITLE,
   DEFAULT_DEPUTY_TITLE,
   DEFAULT_FOOTER_NOTE,
@@ -374,6 +376,49 @@ export function ReportEditor({
                 </button>
               )}
             </div>
+          )}
+        </div>
+
+        {/* Commander approval action -> updates footer note text */}
+        <div className="px-4 sm:px-5 py-3 bg-[#F6FCF2] border-t border-[#CBEAB8] space-y-2">
+          {draft.footerNote.trim() === APPROVED_FOOTER_NOTE ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-[#1D7305] font-medium flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">ข้อความท้ายภาพ: {APPROVED_FOOTER_NOTE}</span>
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeDraft({
+                    ...draft,
+                    footerNote: DEFAULT_FOOTER_NOTE,
+                    updatedAt: new Date().toISOString(),
+                    isReferenceSample: false,
+                  })
+                }
+                className="min-h-[36px] px-3 rounded-lg border border-[#B6E299] bg-white hover:bg-[#EDF9E5] text-[#1D7305] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                คืนข้อความเดิม
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                onChangeDraft({
+                  ...draft,
+                  footerNote: APPROVED_FOOTER_NOTE,
+                  updatedAt: new Date().toISOString(),
+                  isReferenceSample: false,
+                })
+              }
+              className="w-full min-h-[44px] px-4 rounded-xl bg-[#2B8A16] hover:bg-[#237012] active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>ผบ.ฯ อนุมัติ</span>
+            </button>
           )}
         </div>
       </section>

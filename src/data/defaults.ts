@@ -4,6 +4,7 @@ export const DEFAULT_TITLE = 'เสนอแฟ้ม ผบ.ร.151 และ 
 export const DEFAULT_COMMANDER_TITLE = '1. บ้าน ผบ.ร.151';
 export const DEFAULT_DEPUTY_TITLE = '2. รอง ผบ.ร.151 บก.ควบคุม';
 export const DEFAULT_FOOTER_NOTE = '*** นำเสนอ บ้านพัก ผบ.ร 151 และ รอง ผบ.ร.151 เรียบร้อยครับ ***';
+export const APPROVED_FOOTER_NOTE = 'นำแจกจ่ายตามสายงานเรียบร้อยครับ';
 
 export function createDefaultCommanderItems(zeroOut = false): UnitFolderItem[] {
   return [
