@@ -47,14 +47,28 @@ function getInitialDraftState(): {
   initialDraft: ReportDraft;
   initialLinkSyncUrl: string | null;
   loadedFromHash: boolean;
+  autoConnectOnly: boolean;
 } {
-  if (typeof window !== 'undefined' && window.location.hash.includes('report=')) {
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hash.includes('report=') || window.location.hash.includes('sync='))
+  ) {
     const parsed = parseHandoverHash(window.location.hash);
     if (parsed.report) {
       return {
         initialDraft: parsed.report,
         initialLinkSyncUrl: parsed.syncUrl,
         loadedFromHash: true,
+        autoConnectOnly: false,
+      };
+    }
+    if (parsed.syncUrl) {
+      const savedDraft = loadActiveDraft();
+      return {
+        initialDraft: savedDraft ?? createReferenceSampleReport(),
+        initialLinkSyncUrl: parsed.syncUrl,
+        loadedFromHash: false,
+        autoConnectOnly: true,
       };
     }
   }
@@ -64,12 +78,14 @@ function getInitialDraftState(): {
       initialDraft: savedDraft,
       initialLinkSyncUrl: null,
       loadedFromHash: false,
+      autoConnectOnly: false,
     };
   }
   return {
     initialDraft: createReferenceSampleReport(),
     initialLinkSyncUrl: null,
     loadedFromHash: false,
+    autoConnectOnly: false,
   };
 }
 
@@ -410,7 +426,29 @@ export default function App() {
     if (didInitHashRef.current) return;
     didInitHashRef.current = true;
     const init = initialRef.current!;
-    if (init.loadedFromHash) {
+    if (init.autoConnectOnly && init.initialLinkSyncUrl) {
+      const cfg = syncConfigRef.current;
+      if (!cfg.scriptUrl) {
+        const autoCfg: CloudSyncConfig = {
+          scriptUrl: init.initialLinkSyncUrl,
+          passcode: '',
+          autoSyncOnSave: true,
+          spreadsheetUrl: '',
+        };
+        setSyncConfig(autoCfg);
+        syncConfigRef.current = autoCfg;
+        saveCloudSyncConfig(autoCfg);
+        setPendingLinkSyncUrl(null);
+        notify('เชื่อมต่อ Google Sheet ให้อัตโนมัติแล้ว กำลังดึงข้อมูลล่าสุด...');
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      void pullLatestFromGoogle({
+        silent: true,
+        overrideUrl: cfg.scriptUrl ? undefined : init.initialLinkSyncUrl,
+        targetDateIso: init.initialDraft.dateIso,
+        notifyOnDraftUpdate: true,
+      });
+    } else if (init.loadedFromHash) {
       const targetDate = init.initialDraft.dateIso;
       const cfg = syncConfigRef.current;
       const liveUrl = cfg.scriptUrl || init.initialLinkSyncUrl;
@@ -436,11 +474,39 @@ export default function App() {
     }
   }, [notify, pullLatestFromGoogle]);
 
-  // Listen for new handover links opened while the tab is already loaded
+  // Listen for new handover or auto-connect links opened while the tab is already loaded
   useEffect(() => {
     const onHashChange = () => {
-      if (!window.location.hash.includes('report=')) return;
+      if (!window.location.hash.includes('report=') && !window.location.hash.includes('sync=')) {
+        return;
+      }
       const parsed = parseHandoverHash(window.location.hash);
+
+      if (!parsed.report && parsed.syncUrl) {
+        const cfg = syncConfigRef.current;
+        if (!cfg.scriptUrl) {
+          const autoCfg: CloudSyncConfig = {
+            scriptUrl: parsed.syncUrl,
+            passcode: '',
+            autoSyncOnSave: true,
+            spreadsheetUrl: '',
+          };
+          setSyncConfig(autoCfg);
+          syncConfigRef.current = autoCfg;
+          saveCloudSyncConfig(autoCfg);
+          setPendingLinkSyncUrl(null);
+          notify('เชื่อมต่อ Google Sheet ให้อัตโนมัติแล้ว กำลังดึงข้อมูลล่าสุด...');
+        }
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        void pullLatestFromGoogle({
+          silent: true,
+          overrideUrl: cfg.scriptUrl ? undefined : parsed.syncUrl,
+          targetDateIso: draftRef.current.dateIso,
+          notifyOnDraftUpdate: true,
+        });
+        return;
+      }
+
       if (!parsed.report) return;
       setTransferUndo(null);
       setDraft(parsed.report);

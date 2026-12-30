@@ -7,11 +7,13 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Link2,
   RefreshCw,
   X,
 } from 'lucide-react';
 import {
   CloudSyncConfig,
+  buildAutoConnectUrl,
   isValidAppsScriptUrl,
   testAppsScriptConnection,
 } from '../utils/cloudSync';
@@ -53,6 +55,7 @@ export function GoogleSyncModal({
   const [genTabName, setGenTabName] = useState('ประวัติเสนอแฟ้ม');
   const [genPasscode, setGenPasscode] = useState(config.passcode);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedTeamLink, setCopiedTeamLink] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -130,6 +133,18 @@ export function GoogleSyncModal({
       window.setTimeout(() => setCopiedCode(false), 2200);
     } catch {
       onNotify('คัดลอกอัตโนมัติไม่สำเร็จ กรุณาคลุมดำและคัดลอกโค้ดด้านล่าง');
+    }
+  };
+
+  const handleCopyTeamLink = async () => {
+    const shareUrl = buildAutoConnectUrl(urlTrimmed);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedTeamLink(true);
+      onNotify('คัดลอกลิงก์เปิดแอปสำหรับเครื่องใหม่แล้ว ส่งให้เครื่องอื่นเปิดครั้งเดียวเชื่อมอัตโนมัติ');
+      window.setTimeout(() => setCopiedTeamLink(false), 2500);
+    } catch {
+      onNotify('ไม่สามารถคัดลอกลิงก์อัตโนมัติได้');
     }
   };
 
@@ -297,6 +312,24 @@ export function GoogleSyncModal({
                   }`}
                 >
                   {statusMsg.text}
+                </div>
+              )}
+
+              {isUrlValid && (
+                <div className="p-3.5 rounded-xl bg-[#E8F3FF] border border-[#B7D8FA] space-y-2">
+                  <p className="text-xs text-[#084D9C] leading-relaxed">
+                    <strong>ใช้งานเครื่องใหม่แบบไม่ต้องกรอกลิงก์ซ้ำ:</strong> ส่งลิงก์ด้านล่างให้เครื่องอื่นเปิดครั้งแรก เครื่องนั้นจะเชื่อมกับ Web App URL นี้และซิงก์ข้อมูลให้อัตโนมัติ (ไม่แนบรหัสผ่านทีมในลิงก์)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyTeamLink}
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-[#0B62C4] hover:bg-[#0952A6] text-white text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    {copiedTeamLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                    {copiedTeamLink
+                      ? 'คัดลอกลิงก์เชื่อมอัตโนมัติแล้ว'
+                      : 'คัดลอกลิงก์เปิดแอปสำหรับเครื่องใหม่'}
+                  </button>
                 </div>
               )}
 

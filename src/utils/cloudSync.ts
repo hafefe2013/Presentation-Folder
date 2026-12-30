@@ -10,27 +10,34 @@ export interface CloudSyncConfig {
   spreadsheetUrl: string;
 }
 
+function getEnvDefaultScriptUrl(): string {
+  const raw = String(import.meta.env.VITE_DEFAULT_APPS_SCRIPT_URL || '').trim();
+  return isValidAppsScriptUrl(raw) ? raw : '';
+}
+
 export function loadCloudSyncConfig(): CloudSyncConfig {
+  const envDefault = getEnvDefaultScriptUrl();
   try {
     const raw = localStorage.getItem(SYNC_CONFIG_KEY);
     if (!raw) {
       return {
-        scriptUrl: '',
+        scriptUrl: envDefault,
         passcode: '',
         autoSyncOnSave: true,
         spreadsheetUrl: '',
       };
     }
     const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
+    const savedUrl = typeof parsed.scriptUrl === 'string' ? parsed.scriptUrl.trim() : '';
     return {
-      scriptUrl: typeof parsed.scriptUrl === 'string' ? parsed.scriptUrl.trim() : '',
+      scriptUrl: savedUrl || envDefault,
       passcode: typeof parsed.passcode === 'string' ? parsed.passcode : '',
       autoSyncOnSave: parsed.autoSyncOnSave !== false,
       spreadsheetUrl: typeof parsed.spreadsheetUrl === 'string' ? parsed.spreadsheetUrl.trim() : '',
     };
   } catch {
     return {
-      scriptUrl: '',
+      scriptUrl: envDefault,
       passcode: '',
       autoSyncOnSave: true,
       spreadsheetUrl: '',
@@ -59,6 +66,13 @@ export function isValidAppsScriptUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function buildAutoConnectUrl(scriptUrl: string): string {
+  const trimmed = scriptUrl.trim();
+  const base = `${window.location.origin}${window.location.pathname}`;
+  if (!isValidAppsScriptUrl(trimmed)) return base;
+  return `${base}#sync=${encodeURIComponent(trimmed)}`;
 }
 
 export interface PingResult {

@@ -261,7 +261,12 @@ export function parseHandoverHash(rawInput: string): ParsedHandoverHash {
   const params = new URLSearchParams(fragment);
 
   const rawReport = params.get('report');
-  const report = rawReport ? decodeHandoverToken(rawReport) : decodeHandoverToken(raw);
+  const hasSyncOnly = !rawReport && params.has('sync');
+  const report = hasSyncOnly
+    ? null
+    : rawReport
+      ? decodeHandoverToken(rawReport)
+      : decodeHandoverToken(raw);
 
   const rawDate = params.get('date');
   const dateIso =
@@ -269,7 +274,7 @@ export function parseHandoverHash(rawInput: string): ParsedHandoverHash {
       ? rawDate
       : report?.dateIso ?? null;
 
-  const rawSync = params.get('s');
+  const rawSync = params.get('sync') || params.get('s');
   const syncUrl = rawSync && isSafeAppsScriptUrl(rawSync) ? rawSync.trim() : null;
 
   return { report, dateIso, syncUrl };
