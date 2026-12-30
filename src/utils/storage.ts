@@ -41,6 +41,7 @@ export function normalizeReport(input: Partial<ReportDraft>): ReportDraft | null
     handoverNote: typeof input.handoverNote === 'string' ? input.handoverNote.slice(0, 500) : '',
     hideZeroItems: Boolean(input.hideZeroItems),
     showReporterOnImage: Boolean(input.showReporterOnImage),
+    isCommanderApproved: Boolean(input.isCommanderApproved),
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : new Date().toISOString(),
     isReferenceSample: Boolean(input.isReferenceSample),
   };
@@ -146,6 +147,7 @@ export function encodeHandoverToken(report: ReportDraft): string {
     n: report.handoverNote,
     h: report.hideZeroItems ? 1 : 0,
     sr: report.showReporterOnImage ? 1 : 0,
+    a: report.isCommanderApproved ? 1 : 0,
   };
   const json = JSON.stringify(compact);
   const bytes = new TextEncoder().encode(json);
@@ -191,6 +193,7 @@ export function decodeHandoverToken(token: string): ReportDraft | null {
         handoverNote: typeof parsed.n === 'string' ? parsed.n : '',
         hideZeroItems: parsed.h === 1,
         showReporterOnImage: parsed.sr === 1,
+        isCommanderApproved: parsed.a === 1,
         updatedAt: new Date().toISOString(),
         isReferenceSample: false,
       });

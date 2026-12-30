@@ -123,7 +123,9 @@ export function ReportEditor({
             </div>
           </div>
           <div className="px-2">
-            <div className="text-xs font-medium text-slate-500 whitespace-nowrap">รวมทั้งหมด</div>
+            <div className="text-xs font-medium text-slate-500 whitespace-nowrap">
+              {draft.isCommanderApproved ? 'อนุมัติ รวมทั้งหมด' : 'รวมทั้งหมด'}
+            </div>
             <div className="text-2xl font-display font-bold text-[#C81E1E] tabular-nums mt-0.5">
               {grandTotal}
             </div>
@@ -379,19 +381,20 @@ export function ReportEditor({
           )}
         </div>
 
-        {/* Commander approval action -> updates footer note text */}
+        {/* Commander approval action -> updates total label and footer note text */}
         <div className="px-4 sm:px-5 py-3 bg-[#F6FCF2] border-t border-[#CBEAB8] space-y-2">
-          {draft.footerNote.trim() === APPROVED_FOOTER_NOTE ? (
+          {draft.isCommanderApproved || draft.footerNote.trim() === APPROVED_FOOTER_NOTE ? (
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs text-[#1D7305] font-medium flex items-center gap-1.5 min-w-0">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="truncate">ข้อความท้ายภาพ: {APPROVED_FOOTER_NOTE}</span>
+                <span className="truncate">อนุมัติแล้ว · {APPROVED_FOOTER_NOTE}</span>
               </p>
               <button
                 type="button"
                 onClick={() =>
                   onChangeDraft({
                     ...draft,
+                    isCommanderApproved: false,
                     footerNote: DEFAULT_FOOTER_NOTE,
                     updatedAt: new Date().toISOString(),
                     isReferenceSample: false,
@@ -409,6 +412,7 @@ export function ReportEditor({
               onClick={() =>
                 onChangeDraft({
                   ...draft,
+                  isCommanderApproved: true,
                   footerNote: APPROVED_FOOTER_NOTE,
                   updatedAt: new Date().toISOString(),
                   isReferenceSample: false,

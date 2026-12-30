@@ -828,6 +828,7 @@ function drawGrandTotalBanner(
   w: number,
   y: number,
   grandTotal: number,
+  isApproved = false,
 ): void {
   const x = 44;
   const bw = w - 88;
@@ -850,50 +851,68 @@ function drawGrandTotalBanner(
   ctx.strokeStyle = '#EBB726';
   ctx.stroke();
 
-  const prefixText = 'รวมทั้งหมด ';
+  const prefixText = isApproved ? 'อนุมัติ รวมทั้งหมด ' : 'รวมทั้งหมด ';
   const numText = String(grandTotal);
   const suffixText = ' แฟ้ม';
 
+  const maxTextWidth = bw - 88;
+  let labelFontSize = isApproved ? 56 : 66;
+  let numFontSize = numText.length >= 4 ? 76 : numText.length >= 3 ? 86 : isApproved ? 88 : 98;
+  let gap = isApproved ? 16 : 22;
+
   ctx.textBaseline = 'middle';
-  ctx.font = '700 66px "Kanit", "IBM Plex Sans Thai", sans-serif';
-  const wPrefix = ctx.measureText(prefixText).width;
+  let wPrefix = 0;
+  let wNum = 0;
+  let wSuffix = 0;
+  let totalWidth = 0;
 
-  const numFontSize = numText.length >= 4 ? 78 : numText.length >= 3 ? 88 : 98;
-  ctx.font = `800 ${numFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
-  const wNum = ctx.measureText(numText).width;
+  while (labelFontSize >= 34) {
+    ctx.font = `700 ${labelFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
+    wPrefix = ctx.measureText(prefixText).width;
+    wSuffix = ctx.measureText(suffixText).width;
 
-  ctx.font = '700 66px "Kanit", "IBM Plex Sans Thai", sans-serif';
-  const wSuffix = ctx.measureText(suffixText).width;
+    ctx.font = `800 ${numFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
+    wNum = ctx.measureText(numText).width;
 
-  const gap = 22;
-  const totalWidth = wPrefix + wNum + wSuffix + gap * 2;
+    totalWidth = wPrefix + wNum + wSuffix + gap * 2;
+    if (totalWidth <= maxTextWidth) break;
+    labelFontSize -= 3;
+    numFontSize = Math.max(48, numFontSize - 4);
+    gap = Math.max(10, gap - 1);
+  }
+
   let cursorX = w / 2 - totalWidth / 2;
   const midY = y + bh / 2;
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#073059';
-  ctx.font = '700 66px "Kanit", "IBM Plex Sans Thai", sans-serif';
-  ctx.fillText(prefixText, cursorX, midY + 4);
+  ctx.font = `700 ${labelFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
+  ctx.fillText(prefixText, cursorX, midY + 3);
   cursorX += wPrefix + gap;
 
   const numStartX = cursorX;
   ctx.fillStyle = '#D90B0B';
   ctx.font = `800 ${numFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
-  ctx.fillText(numText, cursorX, midY + 2);
+  ctx.fillText(numText, cursorX, midY + 1);
   cursorX += wNum + gap;
 
   // Dynamic curved red underline beneath total number
   ctx.beginPath();
-  ctx.moveTo(numStartX - 18, midY + 46);
-  ctx.quadraticCurveTo(numStartX + wNum / 2 + 12, midY + 34, numStartX + wNum + 42, midY + 48);
+  ctx.moveTo(numStartX - 14, midY + Math.round(numFontSize * 0.46));
+  ctx.quadraticCurveTo(
+    numStartX + wNum / 2 + 10,
+    midY + Math.round(numFontSize * 0.34),
+    numStartX + wNum + 30,
+    midY + Math.round(numFontSize * 0.48),
+  );
   ctx.strokeStyle = '#E01E1E';
   ctx.lineWidth = 7;
   ctx.lineCap = 'round';
   ctx.stroke();
 
   ctx.fillStyle = '#073059';
-  ctx.font = '700 66px "Kanit", "IBM Plex Sans Thai", sans-serif';
-  ctx.fillText(suffixText, cursorX, midY + 4);
+  ctx.font = `700 ${labelFontSize}px "Kanit", "IBM Plex Sans Thai", sans-serif`;
+  ctx.fillText(suffixText, cursorX, midY + 3);
 }
 
 function computeSectionCardHeight(rowCount: number): number {
@@ -985,7 +1004,7 @@ export async function renderReportToCanvas(
   );
 
   // 7. Grand total yellow banner
-  drawGrandTotalBanner(ctx, w, totalBannerY, grandTotal);
+  drawGrandTotalBanner(ctx, w, totalBannerY, grandTotal, Boolean(report.isCommanderApproved));
 
   // 8. Footer note line (generous clearance above waves & bottom-right folder)
   if (report.footerNote.trim()) {

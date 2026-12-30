@@ -24,7 +24,7 @@ export function formatLineReportMessage(report: ReportDraft): string {
     ...depItems.map((item) => `• ${item.name} จำนวน ${item.count} แฟ้ม`),
     `รวมทั้งสิ้น ${depTotal} แฟ้ม`,
     '',
-    `รวมทั้งหมด ${grandTotal} แฟ้ม`,
+    `${report.isCommanderApproved ? 'อนุมัติ ' : ''}รวมทั้งหมด ${grandTotal} แฟ้ม`,
   ];
 
   if (report.footerNote.trim()) {

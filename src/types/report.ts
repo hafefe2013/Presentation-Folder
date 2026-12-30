@@ -18,6 +18,7 @@ export interface ReportDraft {
   handoverNote: string;
   hideZeroItems: boolean;
   showReporterOnImage: boolean;
+  isCommanderApproved?: boolean;
   updatedAt: string;
   isReferenceSample?: boolean;
 }
